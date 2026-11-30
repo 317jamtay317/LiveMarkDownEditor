@@ -1,3 +1,5 @@
+using UI.Scrolling;
+
 namespace UI.Find;
 
 /// <summary>
@@ -10,8 +12,8 @@ public static class MatchFinder
 {
     /// <summary>
     /// Finds every occurrence of <paramref name="query"/> in <paramref name="text"/>, in document
-    /// order, compared case-insensitively and never overlapping (the search resumes past the end of
-    /// each Match).
+    /// order, compared character by character ignoring case, and never overlapping (the search resumes
+    /// past the end of each Match).
     /// </summary>
     /// <param name="text">The text to search; a Match spans a run of it equal to the query.</param>
     /// <param name="query">The query to find; an empty or null query yields no Matches.</param>
@@ -27,7 +29,10 @@ public static class MatchFinder
         var from = 0;
         while (from <= text.Length - query.Length)
         {
-            var at = text.IndexOf(query, from, StringComparison.CurrentCultureIgnoreCase);
+            // Character by character, ignoring case. A culture-aware comparison costs far more per call
+            // once the text holds anything beyond ASCII — every em dash and curly quote in real prose — and
+            // it is called once per Match: a one-letter query took most of a second in a long document.
+            var at = text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
             if (at < 0)
             {
                 break;
@@ -38,6 +43,58 @@ public static class MatchFinder
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// The run of <paramref name="matches"/> that reaches the span of text from <paramref name="from"/>
+    /// to <paramref name="to"/>, both inclusive — the Matches the Viewport shows, once its edges are
+    /// expressed as offsets into the searched text (INV-074, INV-097).
+    /// </summary>
+    /// <param name="matches">Matches in ascending order and never overlapping, as a Find yields them.</param>
+    /// <param name="from">The first offset of the span.</param>
+    /// <param name="to">The last offset of the span.</param>
+    /// <returns>The slice of <paramref name="matches"/> reaching the span; empty when none does.</returns>
+    /// <remarks>
+    /// Matches never overlap, so their ends ascend as their starts do and both edges are found by
+    /// binary search: the cost is logarithmic in the number of Matches, however many there are.
+    /// </remarks>
+    public static ViewportSlice Within(IReadOnlyList<Match> matches, int from, int to)
+    {
+        ArgumentNullException.ThrowIfNull(matches);
+
+        // The first Match ending at or after the span's start.
+        int low = 0, high = matches.Count;
+        while (low < high)
+        {
+            var middle = low + ((high - low) / 2);
+            if (matches[middle].Start + matches[middle].Length < from)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        var first = low;
+
+        // One past the last Match starting at or before the span's end.
+        high = matches.Count;
+        while (low < high)
+        {
+            var middle = low + ((high - low) / 2);
+            if (matches[middle].Start <= to)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return new ViewportSlice(first, Math.Max(0, low - first));
     }
 
     /// <summary>

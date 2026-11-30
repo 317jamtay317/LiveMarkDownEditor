@@ -357,6 +357,7 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         // fresh projection (which returns below before Capturing). A projection is counted at once; an
         // edit is counted once the typing pauses, since counting reads the whole document (INV-094).
         // While a Large Document loads, each piece is counted once the last is in rather than as it arrives.
+        DiscardFindSnapshot();
         if (_isSynchronising && !IsLoading)
         {
             UpdateStatistics();
