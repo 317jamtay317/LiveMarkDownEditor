@@ -134,6 +134,75 @@ public sealed class FileSystemMarkdownFolderReaderTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadListingAsync_DoesNotDescendIntoAnIgnoredFolder_AndListsItUnread_INV091()
+    {
+        GitRepository.Init(_root);
+        File.WriteAllText(Path.Combine(_root, ".gitignore"), "bin/\n");
+        Write("bin/Debug/net10.0/a.md");
+        Write("bin/readme.md");
+        Write("docs/c.md");
+
+        var listing = await _reader.ReadListingAsync(_root);
+
+        listing.Folders.ShouldBe(["bin", "docs"], ignoreOrder: true);
+        listing.Files.ShouldBe(["docs/c.md"]);
+        listing.Unread.ShouldBe(["bin"]);
+        listing.Ignored.ShouldContain("bin");
+    }
+
+    [Fact]
+    public async Task ReadListingAsync_ReadsWhatIsNotIgnored_AtEveryDepth_INV091()
+    {
+        GitRepository.Init(_root);
+        File.WriteAllText(Path.Combine(_root, ".gitignore"), "gen/\n*.tmp.md\n");
+        Write("docs/notes/deep/x.md");
+        Write("docs/notes/gen/y.md");
+        Write("docs/notes/draft.tmp.md");
+
+        var listing = await _reader.ReadListingAsync(_root);
+
+        listing.Folders.ShouldBe(["docs", "docs/notes", "docs/notes/deep", "docs/notes/gen"], ignoreOrder: true);
+        listing.Files.ShouldBe(["docs/notes/deep/x.md", "docs/notes/draft.tmp.md"], ignoreOrder: true);
+        listing.Unread.ShouldBe(["docs/notes/gen"]);
+        listing.Ignored.ShouldBe(["docs/notes/gen", "docs/notes/draft.tmp.md"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task ReadListingAsync_OutsideAGitRepository_ReadsEverything_AndLeavesNothingUnread_INV091()
+    {
+        Write("bin/Debug/a.md");
+
+        var listing = await _reader.ReadListingAsync(_root);
+
+        listing.Folders.ShouldBe(["bin", "bin/Debug"], ignoreOrder: true);
+        listing.Files.ShouldBe(["bin/Debug/a.md"]);
+        listing.Unread.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReadFolderAsync_ReadsTheFoldersOwnEntries_AndListsItsFoldersUnread_INV091()
+    {
+        Write("bin/readme.md");
+        Write("bin/notes.txt");
+        Write("bin/Debug/a.md");
+        MakeFolder("bin/.git");
+
+        var contents = await _reader.ReadFolderAsync(_root, "bin");
+
+        contents.Folders.ShouldBe(["bin/Debug"]);
+        contents.Files.ShouldBe(["bin/readme.md"]);
+        contents.Unread.ShouldBe(["bin/Debug"]);
+    }
+
+    [Fact]
+    public async Task ReadFolderAsync_GivenAFolderThatHasGone_Throws_INV091()
+    {
+        MakeFolder("docs");
+
+        await Should.ThrowAsync<DirectoryNotFoundException>(() => _reader.ReadFolderAsync(_root, "bin"));
+    }
+
+    [Fact]
     public async Task ReadListingAsync_GivenAMissingRoot_Throws()
     {
         // A missing root is raised, so Restore can distinguish a Folder Workspace that has gone from

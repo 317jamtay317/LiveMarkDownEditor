@@ -23,6 +23,9 @@ public sealed class FolderPanelRow : ObservableObject
     // the tree ever has the same path, and a rebuild never mistakes one for the other.
     private const string NewEntrySegment = "\0new entry";
 
+    // The path segment an Unread Folder's placeholder row sits under, for the same reason.
+    private const string PlaceholderSegment = "\0unread";
+
     /// <summary>Creates the row for a Folder Entry, with a row for each of its children, all Collapsed.</summary>
     /// <param name="entry">The Folder Entry the row shows.</param>
     internal FolderPanelRow(FolderEntry entry)
@@ -32,7 +35,16 @@ public sealed class FolderPanelRow : ObservableObject
         {
             Children.Add(new FolderPanelRow(child));
         }
+
+        AddPlaceholderWhenUnread();
     }
+
+    /// <summary>
+    /// Whether this row is the placeholder an Unread Folder holds until it is read (INV-091). WPF lets a
+    /// tree row be Expanded from the keyboard or by UI Automation only when it has items, so an Unread
+    /// Folder holds this one row — shown as "Loading…" — and the real rows replace it once it is read.
+    /// </summary>
+    public bool IsPlaceholder { get; private init; }
 
     /// <summary>The Folder Entry this row shows, as the latest rebuild of the Folder Tree has it.</summary>
     public FolderEntry Entry { get; private set; }
@@ -48,6 +60,12 @@ public sealed class FolderPanelRow : ObservableObject
     /// through every rebuild, so a changed <c>.gitignore</c> dims or undims the same row.
     /// </summary>
     public bool IsIgnored => Entry.IsIgnored;
+
+    /// <summary>
+    /// Whether the row's Folder is an Unread Folder, whose contents have not been read yet (INV-091). The
+    /// panel shows such a row's Expander with no children known, and Expanding it reads them.
+    /// </summary>
+    public bool IsUnread => Entry.IsUnread;
 
     /// <summary>
     /// Whether this row is New File's or New Folder's name editor rather than an entry of the Folder
@@ -161,13 +179,34 @@ public sealed class FolderPanelRow : ObservableObject
     private void Update(FolderEntry entry)
     {
         var wasIgnored = IsIgnored;
+        var wasUnread = IsUnread;
         Entry = entry;
         if (wasIgnored != IsIgnored)
         {
             Raise(nameof(IsIgnored));
         }
 
+        if (wasUnread != IsUnread)
+        {
+            Raise(nameof(IsUnread));
+        }
+
         Sync(Children, entry.Children);
+        AddPlaceholderWhenUnread();
+    }
+
+    // An Unread Folder has no known children yet; the placeholder is what makes it expandable (INV-091).
+    // A rebuild's Sync drops the old one, since no entry has its path, and a still-Unread Folder gets a new one.
+    private void AddPlaceholderWhenUnread()
+    {
+        if (Entry.IsUnread && Children.Count == 0)
+        {
+            Children.Add(new FolderPanelRow(new FolderEntry(
+                FolderEntryKind.Folder, "Loading…", $"{Entry.RelativePath}/{PlaceholderSegment}", []))
+            {
+                IsPlaceholder = true,
+            });
+        }
     }
 
     // Where the tree's row at the given index sits among the rows: one further on once past the New Entry row.

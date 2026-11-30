@@ -47,4 +47,10 @@ public sealed record FolderEntry
     /// An Ignored entry is shown dimmed, never hidden, and behaves exactly as any other.
     /// </summary>
     public bool IsIgnored { get; init; }
+
+    /// <summary>
+    /// Whether this Folder's contents have not been read from disk yet — an Unread Folder, which shows
+    /// no children until the user Expands it (INV-091). Always <see langword="false"/> for a File.
+    /// </summary>
+    public bool IsUnread { get; init; }
 }

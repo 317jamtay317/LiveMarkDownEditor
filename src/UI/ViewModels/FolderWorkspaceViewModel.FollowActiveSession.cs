@@ -30,5 +30,14 @@ public sealed partial class FolderWorkspaceViewModel
 
     // Re-applies the remembered Watched File to the current Folder Tree — the one step both a change of
     // Active Session and a newly opened root take.
-    private void FollowActiveFile() => SelectedEntry = Folder?.FileFor(_activeFilePath);
+    // A Watched File inside an Unread Folder is not in the tree yet, so the folders on the way are read
+    // first (INV-091).
+    private void FollowActiveFile()
+    {
+        SelectedEntry = Folder?.FileFor(_activeFilePath);
+        if (SelectedEntry is null && _activeFilePath is { } path && Folder?.UnreadFolderToward(path) is not null)
+        {
+            _ = ReadTowardAsync(path);
+        }
+    }
 }
