@@ -35,10 +35,15 @@ public sealed class EditorGutter : Canvas
     private const string ExpandedGlyph = "▾";
     private const string CollapsedGlyph = "▸";
 
+    // The narrowest Line Number column — room for three digits — which widens for longer documents.
     private const double NumberColumnWidth = 28d;
     private const double ChevronColumnWidth = 18d;
     private const double ChevronGap = 4d;
+    private const double TrailingMargin = 2d;
     private const double ChevronFontSize = 14d;
+
+    private readonly LineNumberColumn _numberColumn = new(NumberColumnWidth);
+    private FlowDocument? _numberedDocument;
 
     /// <summary>Identifies the <see cref="Editor"/> dependency property.</summary>
     public static readonly DependencyProperty EditorProperty = DependencyProperty.Register(
@@ -191,6 +196,15 @@ public sealed class EditorGutter : Canvas
             return;
         }
 
+        // A different Visual Document starts from the narrow column again; within one document the
+        // column only grows, so scrolling across line 1000 does not shift the Sheet back and forth.
+        if (!ReferenceEquals(editor.Document, _numberedDocument))
+        {
+            _numberedDocument = editor.Document;
+            _numberColumn.Reset();
+            ApplyColumnWidth();
+        }
+
         // In Page View the editor is laid out at the full height of its document and the canvas around
         // it scrolls, so the editor's own bounds are the whole document. Only the Drawn Band — the
         // Viewport and one Viewport above and below — is numbered, and it is numbered again only once the
@@ -258,6 +272,7 @@ public sealed class EditorGutter : Canvas
         var fontSize = editor.FontSize > 0 ? editor.FontSize : 13d;
         var line = first.Value.Line;
         var number = first.Value.Number;
+        var numbered = new List<(int Number, Rect Rect)>();
         while (line is not null)
         {
             walked++;
@@ -273,7 +288,7 @@ public sealed class EditorGutter : Canvas
 
                 if (rect.Bottom >= band.Top)
                 {
-                    AddLineNumber(number, rect, fontSize, editor.FontFamily);
+                    numbered.Add((number, rect));
                     drawn++;
                 }
             }
@@ -287,7 +302,40 @@ public sealed class EditorGutter : Canvas
             number++;
         }
 
+        // The last Line Number drawn is the largest, so it is the widest: widen the column for it before
+        // drawing any, so no number is clipped to its last digits.
+        if (numbered.Count > 0 && _numberColumn.Fit(MeasureNumber(numbered[^1].Number, fontSize, editor.FontFamily)))
+        {
+            ApplyColumnWidth();
+        }
+
+        foreach (var (lineNumber, rect) in numbered)
+        {
+            AddLineNumber(lineNumber, rect, fontSize, editor.FontFamily);
+        }
+
         ScrollProfiler.Record(stopwatch, "EditorGutter.BuildLineNumbers", walked, drawn, layoutQueries);
+    }
+
+    // How wide a Line Number renders in the editor's font.
+    private double MeasureNumber(int number, double fontSize, FontFamily fontFamily) =>
+        new FormattedText(
+            number.ToString(CultureInfo.CurrentCulture),
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface(fontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+            fontSize,
+            Brushes.Black,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip).WidthIncludingTrailingWhitespace;
+
+    // The gutter is the Line Number column, the gap, the Fold Toggle column and a sliver of margin.
+    private void ApplyColumnWidth()
+    {
+        var width = _numberColumn.Width + ChevronGap + ChevronColumnWidth + TrailingMargin;
+        if (Math.Abs(Width - width) > 0.1d || double.IsNaN(Width))
+        {
+            Width = width;
+        }
     }
 
     // The first rendered line the Viewport shows, together with its Line Number. One hit-test finds the
@@ -371,7 +419,7 @@ public sealed class EditorGutter : Canvas
             FontFamily = fontFamily,
             FontSize = fontSize,
             Foreground = LineNumberBrush,
-            Width = NumberColumnWidth,
+            Width = _numberColumn.Width,
             TextAlignment = TextAlignment.Right,
             IsHitTestVisible = false,
         };
@@ -460,7 +508,7 @@ public sealed class EditorGutter : Canvas
             Cursor = Cursors.Hand,
             ToolTip = folded ? "Expand section" : "Collapse section",
         };
-        SetLeft(chevron, NumberColumnWidth + ChevronGap);
+        SetLeft(chevron, _numberColumn.Width + ChevronGap);
         // Centre the small chevron on the (possibly taller) heading line.
         SetTop(chevron, rect.Top + Math.Max(0d, (rect.Height - ChevronFontSize * 1.3d) / 2d));
 
