@@ -27,6 +27,8 @@
                     CommandTarget="{Binding ElementName=Editor}" />
         <KeyBinding Modifiers="Ctrl" Key="F" Command="controls:MarkdownEditingCommands.ShowFind"
                     CommandTarget="{Binding ElementName=Editor}" />
+        <!-- Go to File (INV-092): VS Code's second Quick Open gesture, since Ctrl+P is Print here. -->
+        <KeyBinding Modifiers="Ctrl" Key="E" Command="{Binding GoToFileCommand}" />
         <!-- Escape dismisses the open Panel Flyout (INV-062). The editor handles Escape itself while
              the Find Bar is open, and with no flyout the command cannot execute, so the key falls
              through untouched everywhere else. -->
@@ -1465,6 +1467,24 @@
                                     </Button>
                                 </StackPanel>
                             </Grid>
+                            <!-- Go to File (INV-092): typing a File Query lists the File Matches in place
+                                 of the Folder Tree; the arrow keys move the selection, Enter opens it, and
+                                 Escape clears the query and returns to the tree. Ctrl+E focuses the box. -->
+                            <TextBox DockPanel.Dock="Top" Margin="10,0,10,6"
+                                     Style="{StaticResource FindBarTextBox}"
+                                     controls:Watermark.Text="Go to file (Ctrl+E)"
+                                     controls:FocusOnRequest.Request="{Binding Folder.GoToFile.FocusRequest}"
+                                     AutomationProperties.Name="Go to file"
+                                     AutomationProperties.AutomationId="GoToFileBox"
+                                     Text="{Binding Folder.GoToFile.Query, UpdateSourceTrigger=PropertyChanged}"
+                                     Visibility="{Binding Folder.HasFolder, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Down" Command="{Binding Folder.GoToFile.SelectNextCommand}" />
+                                    <KeyBinding Key="Up" Command="{Binding Folder.GoToFile.SelectPreviousCommand}" />
+                                    <KeyBinding Key="Enter" Command="{Binding Folder.GoToFile.OpenSelectedCommand}" />
+                                    <KeyBinding Key="Esc" Command="{Binding Folder.GoToFile.ClearCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
                             <Grid>
                                 <!-- The highlighted row flows back to the Folder Workspace, which is
                                      what names the folder a new document saves into (INV-080), and the
@@ -1478,6 +1498,7 @@
                                 <controls:FolderPanel x:Name="FolderTree"
                                                       Workspace="{Binding Folder.Folder}"
                                                       ActivateCommand="{Binding Folder.ActivateEntryCommand}"
+                                                      ReadFolderCommand="{Binding Folder.ReadFolderCommand}"
                                                       DeleteCommand="{Binding Folder.DeleteEntryCommand}"
                                                       RenameCommand="{Binding Folder.RenameEntryCommand}"
                                                       NewFolderCommand="{Binding Folder.NewFolderCommand}"
@@ -1486,6 +1507,48 @@
                                                       SelectedEntry="{Binding Folder.SelectedEntry, Mode=TwoWay}"
                                                       AutomationProperties.AutomationId="FolderTree"
                                                       Visibility="{Binding Folder.HasFolder, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                <!-- The File Matches cover the Folder Tree while there is a File Query,
+                                     so the user's place in the tree is still there when it is cleared. -->
+                                <Grid Background="{DynamicResource SurfaceBrush}"
+                                      Visibility="{Binding Folder.GoToFile.IsSearching, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <ListBox ItemsSource="{Binding Folder.GoToFile.Matches}"
+                                             SelectedItem="{Binding Folder.GoToFile.SelectedMatch, Mode=TwoWay}"
+                                             AutomationProperties.AutomationId="GoToFileMatches"
+                                             controls:ScrollSelectionIntoView.IsEnabled="True"
+                                             Background="Transparent" BorderThickness="0" Padding="6,0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             Visibility="{Binding Folder.GoToFile.HasMatches, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Background="Transparent" Margin="2,3"
+                                                            ToolTip="{Binding File.RelativePath}">
+                                                    <StackPanel.InputBindings>
+                                                        <MouseBinding Gesture="LeftClick"
+                                                                      Command="{Binding DataContext.Folder.GoToFile.OpenMatchCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                      CommandParameter="{Binding}" />
+                                                    </StackPanel.InputBindings>
+                                                    <TextBlock Text="{Binding File.Name}" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource TextBrush}" FontSize="12.5" />
+                                                    <TextBlock Text="{Binding File.RelativePath}" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource MutedTextBrush}" FontSize="11" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="No matching files" Margin="14,8" HorizontalAlignment="Left"
+                                               Foreground="{DynamicResource MutedTextBrush}" FontSize="12">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Folder.GoToFile.HasMatches}" Value="False">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
                                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="14">
                                     <StackPanel.Style>
                                         <Style TargetType="StackPanel">
@@ -1610,13 +1673,13 @@
 
                         <!-- The Document Sheet's paper and the Page Break rule where each Page ends,
                              drawn behind the editing surface (which Page View makes transparent) so a
-                             break passes under the text rather than striking through it. Sized to the
-                             editor, which Page View grows in whole Pages, at the Page Setup's oriented
-                             page height (INV-058, INV-061). -->
+                             break passes under the text rather than striking through it. Page View
+                             makes it the whole Sheet, in whole Pages at the Page Setup's oriented page
+                             height, while the editor covers only the Sheet Window (INV-058, INV-061,
+                             INV-096). -->
                         <controls:DocumentSheetBackdrop Grid.Column="1"
                                                         HorizontalAlignment="Left" VerticalAlignment="Top"
                                                         Width="{Binding ActualWidth, ElementName=Editor}"
-                                                        Height="{Binding ActualHeight, ElementName=Editor}"
                                                         PageHeight="{Binding PageSetup.PageHeight}"
                                                         Visibility="{Binding IsPageViewEnabled, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
@@ -1635,7 +1698,13 @@
                                                      PageSetup="{Binding PageSetup}"
                                                      Renderer="{Binding Renderer}"
                                                      FollowLinkCommand="{Binding FollowLinkCommand}"
-                                                     controls:ScrollSync.SyncPartner="{Binding ElementName=SourcePanel}" />
+                                                     controls:ScrollSync.SyncPartner="{Binding ElementName=SourcePanel}">
+                            <!-- The RichTextBox's own Ctrl+E centers a paragraph, which Markdown cannot
+                                 hold; the editor's binding comes first, so Go to File reaches it (INV-092). -->
+                            <controls:MarkdownRichEditor.InputBindings>
+                                <KeyBinding Modifiers="Ctrl" Key="E" Command="{Binding GoToFileCommand}" />
+                            </controls:MarkdownRichEditor.InputBindings>
+                        </controls:MarkdownRichEditor>
                     </Grid>
                 </ScrollViewer>
                     </DockPanel>
@@ -1709,7 +1778,7 @@
                                      Background="Transparent" BorderThickness="0" Padding="6,4,12,12"
                                      Foreground="{DynamicResource TextBrush}"
                                      CaretBrush="{DynamicResource TextBrush}"
-                                     SpellCheck.IsEnabled="True" />
+                                     SpellCheck.IsEnabled="{Binding IsSourceSpellCheckEnabled}" />
                         </Grid>
                     </DockPanel>
                 </Border>

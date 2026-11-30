@@ -24,7 +24,7 @@ namespace UI.Controls;
 /// modes. In Page View the editor stops scrolling itself and grows to its content's full height, so the
 /// whole Sheet moves as one piece when the canvas scrolls.
 /// </remarks>
-public static class PageView
+public static partial class PageView
 {
     // The gap kept between the caret and the viewport edge when scrolling the caret into view, and the
     // band of canvas kept above and below the Sheet so it reads as a page floating on a surface.
@@ -155,7 +155,7 @@ public static class PageView
         {
             oldEditor.TextChanged -= state.OnCaretMoved;
             oldEditor.SelectionChanged -= state.OnCaretMoved;
-            oldEditor.SizeChanged -= state.OnSheetResized;
+            state.Detach();
         }
 
         if (e.NewValue is MarkdownRichEditor newEditor)
@@ -163,10 +163,6 @@ public static class PageView
             state.Bind(surface, newEditor);
             newEditor.TextChanged += state.OnCaretMoved;
             newEditor.SelectionChanged += state.OnCaretMoved;
-
-            // The Sheet is sized in whole Pages, so every change to how tall the content lays out — a
-            // typed line, a reload, a fold — is re-checked against the Page boundary.
-            newEditor.SizeChanged += state.OnSheetResized;
         }
 
         Apply(surface);
@@ -195,8 +191,9 @@ public static class PageView
 
     private static void EnterPageView(Grid surface, MarkdownRichEditor editor, ScrollViewer? canvas, SurfaceState state)
     {
-        // The editor stops scrolling itself and grows to the full height of its content.
-        editor.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        // The editor covers only the Sheet Window and scrolls itself — without a scroll bar of its own —
+        // to keep its text where the Sheet is, so WPF lays out only the lines on screen (INV-096).
+        editor.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
 
         // A fixed-width page — the width the Page Setup's orientation gives the US Letter Page — with
@@ -208,18 +205,17 @@ public static class PageView
         // than the Page Setup asked for. The Margins themselves ride on the Content Inset (INV-079).
         editor.Padding = new Thickness(0d);
         editor.VerticalAlignment = VerticalAlignment.Top;
-        editor.BorderThickness = new Thickness(1d);
-        editor.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
-
-        // ...made a whole number of 8.5 x 11 Pages tall, so a short document still shows a full page and
-        // a long one gains its next Page as soon as the content needs it. The Sheet is snapped to its
-        // Pages once it has been laid out at the plain page margins, not from a stale height.
+        editor.BorderThickness = new Thickness(0d);
         state.ResetPageMargins();
-        state.QueueSnapToWholePages();
 
-        // The paper and the Page Break rules are drawn by the DocumentSheetBackdrop behind the editing
-        // surface, so a break passes under the text; the surface itself goes transparent to let it show.
+        // The paper, its edge and the Page Break rules are drawn by the DocumentSheetBackdrop for the whole
+        // Sheet — a whole number of Pages tall — behind the editing surface, so a break passes under the
+        // text; the surface itself goes transparent to let it show (INV-061, INV-096).
         editor.Background = Brushes.Transparent;
+        if (GutterOf(surface) is { } gutter)
+        {
+            gutter.VerticalAlignment = VerticalAlignment.Top;
+        }
 
         // The surface hugs [gutter | Sheet] and is centred on the canvas with equal margins, a band of
         // canvas kept above and below it. Centring is native: the canvas does not scroll horizontally, so
@@ -239,7 +235,7 @@ public static class PageView
             // disabled) scroll.
             editor.RevealRectOverride = rect => Reveal(canvas, editor, rect);
 
-            // The editor no longer scrolls itself, so the Source Panel is Scroll-Synced to the canvas.
+            // The canvas is what the user scrolls, so the Source Panel is Scroll-Synced to the canvas.
             if (GetSource(surface) is { } source)
             {
                 ScrollSync.SetSyncPartner(editor, null);
@@ -247,17 +243,21 @@ public static class PageView
                 ScrollSync.SetSyncPartner(source, canvas);
             }
         }
+
+        state.Attach(canvas);
     }
 
     private static void ExitPageView(Grid surface, MarkdownRichEditor editor, ScrollViewer? canvas, SurfaceState state)
     {
-        // The whole-Page filler goes with the Sheet.
-        state.ForgetPageFiller();
+        // The Sheet Window goes with the Sheet; the editor keeps the place it is scrolled to.
+        state.Detach();
 
         // Back to a plain surface that fills the pane, paints its own background, and scrolls itself.
         editor.ClearValue(TextBoxBase.VerticalScrollBarVisibilityProperty);
         editor.ClearValue(TextBoxBase.HorizontalScrollBarVisibilityProperty);
         editor.ClearValue(FrameworkElement.WidthProperty);
+        editor.ClearValue(FrameworkElement.HeightProperty);
+        editor.ClearValue(FrameworkElement.MarginProperty);
         editor.ClearValue(FrameworkElement.VerticalAlignmentProperty);
         editor.ClearValue(Control.PaddingProperty);
         editor.ClearValue(MarkdownRichEditor.ContentInsetProperty);
@@ -266,6 +266,14 @@ public static class PageView
         editor.ClearValue(Control.BackgroundProperty);
         editor.RevealRectOverride = null;
 
+        if (GutterOf(surface) is { } gutter)
+        {
+            gutter.ClearValue(FrameworkElement.HeightProperty);
+            gutter.ClearValue(FrameworkElement.MarginProperty);
+            gutter.ClearValue(FrameworkElement.VerticalAlignmentProperty);
+        }
+
+        BackdropOf(surface)?.ClearValue(FrameworkElement.HeightProperty);
         surface.ClearValue(FrameworkElement.HorizontalAlignmentProperty);
         surface.ClearValue(FrameworkElement.MarginProperty);
         SetEditorColumnWidth(surface, editor, new GridLength(1d, GridUnitType.Star));
@@ -311,115 +319,6 @@ public static class PageView
         {
             canvas.ScrollToVerticalOffset(
                 canvas.VerticalOffset + (top + rect.Height) - canvas.ViewportHeight + CaretMargin);
-        }
-    }
-
-    // Per-surface state: the caret-follow debounce, the Sheet's whole-Page filler, and the handlers
-    // bound to this surface's editor and canvas, kept so they can be removed when Page View is turned
-    // off or the editor is detached.
-    private sealed class SurfaceState
-    {
-        private bool _caretFollowQueued;
-        private bool _pageSnapQueued;
-        private double _trailingSpace;
-        private Grid? _surface;
-        private MarkdownRichEditor? _editor;
-
-        public void Bind(Grid surface, MarkdownRichEditor editor)
-        {
-            _surface = surface;
-            _editor = editor;
-        }
-
-        // The Sheet grew or shrank — check whether the content still ends on a Page boundary.
-        public void OnSheetResized(object? sender, EventArgs e) => QueueSnapToWholePages();
-
-        // Puts the Sheet back to the Page Setup's plain Print Margins, with no whole-Page filler on
-        // them. Paired with a queued snap, which measures the filler afresh once the Sheet has laid
-        // out at these margins.
-        public void ResetPageMargins()
-        {
-            _trailingSpace = 0d;
-            if (_surface is { } surface && _editor is { } editor)
-            {
-                editor.ContentInset = SetupFor(surface).Margins.ToThickness();
-            }
-        }
-
-        // Snaps the Sheet to whole Pages after the current layout pass. Coalesced to one snap per
-        // dispatcher cycle: setting the filler resizes the Sheet, which lands back here.
-        public void QueueSnapToWholePages()
-        {
-            if (_pageSnapQueued || _surface is not { } surface || _editor is not { } editor || !GetIsEnabled(surface))
-            {
-                return;
-            }
-
-            _pageSnapQueued = true;
-            editor.Dispatcher.BeginInvoke(
-                DispatcherPriority.Loaded,
-                () =>
-                {
-                    _pageSnapQueued = false;
-                    SnapToWholePages();
-                });
-        }
-
-        // Fills out the rest of the last Page with blank Sheet, so the Sheet is always a whole number of
-        // Pages tall and gains its next Page the moment the content outgrows the last one. The filler
-        // rides on the Sheet's bottom page margin, so the Sheet's own height stays the measure of the
-        // content — subtracting the filler back off gives the height the content actually laid out to.
-        private void SnapToWholePages()
-        {
-            if (_surface is not { } surface || _editor is not { } editor || !GetIsEnabled(surface))
-            {
-                return;
-            }
-
-            var sheetHeight = editor.ActualHeight;
-            if (sheetHeight <= 0d)
-            {
-                return;
-            }
-
-            var setup = SetupFor(surface);
-            var trailingSpace = DocumentSheet.TrailingSpaceFor(sheetHeight - _trailingSpace, setup.PageHeight);
-            if (Math.Abs(trailingSpace - _trailingSpace) < 0.5d)
-            {
-                return;
-            }
-
-            _trailingSpace = trailingSpace;
-            var margins = setup.Margins.ToThickness();
-            editor.ContentInset = new Thickness(margins.Left, margins.Top, margins.Right, margins.Bottom + trailingSpace);
-        }
-
-        // Forgets the whole-Page filler; the caller clears the page margins it rode on with the rest of
-        // the non-page surface.
-        public void ForgetPageFiller() => _trailingSpace = 0d;
-
-        // Coalesces caret moves (typing, navigation) to one canvas scroll per dispatcher cycle, and only
-        // follows the caret while the user is actually editing this surface in Page View.
-        public void OnCaretMoved(object? sender, EventArgs e)
-        {
-            if (_caretFollowQueued || _surface is not { } surface || _editor is not { } editor || !GetIsEnabled(surface))
-            {
-                return;
-            }
-
-            _caretFollowQueued = true;
-            editor.Dispatcher.BeginInvoke(
-                DispatcherPriority.Loaded,
-                () =>
-                {
-                    _caretFollowQueued = false;
-                    if (!GetIsEnabled(surface) || !editor.IsKeyboardFocused || GetCanvas(surface) is not { } canvas)
-                    {
-                        return;
-                    }
-
-                    Reveal(canvas, editor, editor.CaretPosition.GetCharacterRect(LogicalDirection.Forward));
-                });
         }
     }
 }

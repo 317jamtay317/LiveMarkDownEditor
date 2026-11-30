@@ -40,12 +40,30 @@ public sealed class DocumentSheetBackdrop : FrameworkElement
         typeof(DocumentSheetBackdrop),
         new FrameworkPropertyMetadata(DocumentSheet.PageHeight, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>Initialises the Sheet, taking its paper and Page Break colors from the active palette.</summary>
+    /// <summary>Identifies the <see cref="EdgeBrush"/> dependency property.</summary>
+    public static readonly DependencyProperty EdgeBrushProperty = DependencyProperty.Register(
+        nameof(EdgeBrush),
+        typeof(Brush),
+        typeof(DocumentSheetBackdrop),
+        new FrameworkPropertyMetadata(Brushes.Silver, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Initialises the Sheet, taking its paper, edge and Page Break colors from the active palette.</summary>
     public DocumentSheetBackdrop()
     {
         IsHitTestVisible = false;
         SetResourceReference(SheetBrushProperty, "EditorBackgroundBrush");
         SetResourceReference(PageBreakBrushProperty, "PageBreakBrush");
+        SetResourceReference(EdgeBrushProperty, "BorderBrush");
+    }
+
+    /// <summary>
+    /// The Sheet's edge, drawn around the whole Sheet. The editing surface covers only the Sheet Window
+    /// (INV-096), so the edge is the Sheet's own rather than the surface's border.
+    /// </summary>
+    public Brush EdgeBrush
+    {
+        get => (Brush)GetValue(EdgeBrushProperty);
+        set => SetValue(EdgeBrushProperty, value);
     }
 
     /// <summary>The paper the Visual Document is laid out on — the Sheet's own fill.</summary>
@@ -85,7 +103,13 @@ public sealed class DocumentSheetBackdrop : FrameworkElement
             return;
         }
 
-        drawingContext.DrawRectangle(SheetBrush, null, new Rect(0d, 0d, width, height));
+        var edge = new Pen(EdgeBrush, 1d);
+        if (edge.CanFreeze)
+        {
+            edge.Freeze();
+        }
+
+        drawingContext.DrawRectangle(SheetBrush, edge, new Rect(0.5d, 0.5d, Math.Max(0d, width - 1d), Math.Max(0d, height - 1d)));
 
         // Frozen when it can be — a palette brush merged live by the theme service is not always
         // freezable, and freezing a pen over one throws rather than merely declining.
