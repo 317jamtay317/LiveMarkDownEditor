@@ -11,6 +11,48 @@ namespace UI.Tests.Find;
 /// </summary>
 public sealed class MatchFinderTests
 {
+    [Theory]
+    [InlineData(0, 3, 0, 1)]   // only the first Match, [0,2), reaches into [0,3]
+    [InlineData(1, 9, 0, 3)]   // the first ends past 1, the third starts before 9
+    [InlineData(5, 6, 1, 1)]   // [5,6] falls inside the second Match, [4,6)
+    [InlineData(6, 7, 1, 1)]   // a span touching the second Match's end still reaches it
+    [InlineData(7, 7, 2, 0)]   // between the second and third Matches: nothing
+    [InlineData(20, 30, 3, 0)] // past every Match: nothing
+    public void Within_ASpanOfTheText_IsTheRunOfMatchesReachingIt_INV097(
+        int from, int to, int expectedFirst, int expectedCount)
+    {
+        Match[] matches = [new(0, 2), new(4, 2), new(8, 2)];
+
+        var slice = MatchFinder.Within(matches, from, to);
+
+        slice.First.ShouldBe(expectedFirst);
+        slice.Count.ShouldBe(expectedCount);
+    }
+
+    [Fact]
+    public void FindMatches_ManyMatchesInALongText_ComparesCharacterByCharacter_INV097()
+    {
+        // About two megabytes holding a hundred thousand Matches ("Paragraph" has two). A culture-aware
+        // comparison pays for each Match afresh — seconds here; character by character, milliseconds.
+        // The em dash matters: real prose is not pure ASCII, and pure ASCII takes a fast path that hides
+        // the cost of a culture-aware comparison.
+        var text = string.Concat(Enumerable.Repeat("Paragraph text — with a word or two in it. ", 50_000));
+        MatchFinder.FindMatches(text, "zz"); // warm up the code paths before timing
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var matches = MatchFinder.FindMatches(text, "p");
+        stopwatch.Stop();
+
+        matches.Count.ShouldBe(100_000);
+        stopwatch.ElapsedMilliseconds.ShouldBeLessThan(200);
+    }
+
+    [Fact]
+    public void Within_NoMatches_IsEmpty_INV097()
+    {
+        MatchFinder.Within([], 0, 100).IsEmpty.ShouldBeTrue();
+    }
+
     [Fact]
     public void FindMatches_EmptyQuery_FindsNothing()
     {

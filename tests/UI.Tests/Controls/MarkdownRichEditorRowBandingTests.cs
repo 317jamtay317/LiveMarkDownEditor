@@ -1,8 +1,8 @@
 using System.Windows.Documents;
-using System.Windows.Media;
 using Shouldly;
 using UI.Controls;
 using UI.Tests.Wysiwyg;
+using UI.Wysiwyg;
 using Xunit;
 using WpfTable = System.Windows.Documents.Table;
 
@@ -15,10 +15,8 @@ namespace UI.Tests.Controls;
 /// a Table Captures identically banded or not.
 /// </summary>
 /// <remarks>
-/// The shade is assigned as a <c>DynamicResource</c> reference to <c>RowBandingBrush</c>, which the
-/// active palette supplies at runtime so a theme change recolors the rows without re-formatting the
-/// document (INV-017). No palette is merged in a test, so each test stands one in through the editor's
-/// own <c>Resources</c> — the same lookup the real palette is found by.
+/// The shade is <see cref="DocumentInk.RowBand"/>, a fixed translucent tint that reads over both
+/// palettes, so a theme change has nothing in the document to recolor and never re-formats it (INV-098).
 /// </remarks>
 public sealed class MarkdownRichEditorRowBandingTests
 {
@@ -29,8 +27,6 @@ public sealed class MarkdownRichEditorRowBandingTests
     // Four Body Rows, enough to show the alternation continuing and to re-band a middle insertion.
     private const string FourRowTable =
         "| A | B |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n| a4 | b4 |";
-
-    private static readonly SolidColorBrush Shade = Brushes.Red;
 
     [Fact]
     public void Table_BandsEveryOtherBodyRow_INV068()
@@ -130,34 +126,24 @@ public sealed class MarkdownRichEditorRowBandingTests
     }
 
     /// <summary>
-    /// The shade is a palette lookup rather than a fixed color, so flipping the theme recolors the
-    /// banded rows in place — no part of the Visual Document is rebuilt, and nothing is Captured
-    /// (the Code Shading rule of INV-017, reached for a Table row).
+    /// The shade is Document Ink rather than a palette brush: recoloring a row's background re-formats
+    /// the row, so a palette brush would make every theme change re-format every banded Table (INV-098).
     /// </summary>
     [Fact]
-    public void RowBanding_FollowsThePalette_WithoutTouchingTheDocument_INV068()
+    public void RowBanding_IsDocumentInk_SoATheme_ChangeLeavesItAlone_INV068_INV098()
     {
         StaThread.Run(() =>
         {
             var editor = EditorWith(SmallTable);
+
             var banded = BandedRowsOf(editor).ShouldHaveSingleItem();
-            banded.Background.ShouldBe(Shade);
 
-            editor.Resources["RowBandingBrush"] = Brushes.Lime;
-
-            banded.Background.ShouldBe(Brushes.Lime);
-            editor.Markdown.ShouldBe(SmallTable);
+            banded.Background.ShouldBeSameAs(DocumentInk.RowBand);
+            banded.Background.IsFrozen.ShouldBeTrue();
         });
     }
 
-    // An editor holding `markdown`, with a stand-in for the palette's Row Banding shade.
-    private static MarkdownRichEditor EditorWith(string markdown)
-    {
-        var editor = new MarkdownRichEditor();
-        editor.Resources["RowBandingBrush"] = Shade;
-        editor.Markdown = markdown;
-        return editor;
-    }
+    private static MarkdownRichEditor EditorWith(string markdown) => new() { Markdown = markdown };
 
     // Whether each Body Row of the document's first Table is banded, top to bottom.
     private static IReadOnlyList<bool> BandingOf(MarkdownRichEditor editor) =>

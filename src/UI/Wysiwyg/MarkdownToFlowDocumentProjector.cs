@@ -361,8 +361,8 @@ public sealed class MarkdownToFlowDocumentProjector
             Tag = BlockSemantic.ThematicBreak,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Margin = new Thickness(0, 6, 0, 6),
+            BorderBrush = DocumentInk.Rule, // never a palette brush: recoloring a border re-formats (INV-098)
         };
-        paragraph.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
         paragraph.Inlines.Add(new Run(string.Empty));
         return paragraph;
     }

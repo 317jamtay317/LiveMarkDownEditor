@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <!-- Thin, chrome-free scrollbars with a rounded thumb in the accent color. Applied app-wide (an
          implicit ScrollBar style) so every ScrollViewer — the editor, the Source Panel, the Outline,
@@ -54,6 +55,19 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="{TemplateBinding Background}">
+                        <Grid.Resources>
+                            <!-- The thumb's shortest length. A Track keeps its thumb at least half the
+                                 system scroll-bar button length — about 8px — which over a long document
+                                 leaves a dot; doubling these keys here makes it 40px, long enough to see
+                                 and grab however long the content. -->
+                            <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">80</sys:Double>
+                            <sys:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarButtonWidthKey}">80</sys:Double>
+                        </Grid.Resources>
+                        <!-- The rail: a faint line the length of the bar behind the thumb, so the bar
+                             reads as a scroll bar — and the thumb as a place along it — even at the far
+                             edge of a wide window. -->
+                        <Border x:Name="Rail" Background="{DynamicResource ScrollTrackBrush}"
+                                CornerRadius="1.5" Width="3" HorizontalAlignment="Center" />
                         <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}"
                                IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton>
@@ -72,6 +86,10 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="Orientation" Value="Horizontal">
                             <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                            <Setter TargetName="Rail" Property="Width" Value="NaN" />
+                            <Setter TargetName="Rail" Property="Height" Value="3" />
+                            <Setter TargetName="Rail" Property="HorizontalAlignment" Value="Stretch" />
+                            <Setter TargetName="Rail" Property="VerticalAlignment" Value="Center" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

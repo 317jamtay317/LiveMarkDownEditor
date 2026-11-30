@@ -92,26 +92,30 @@ public sealed class PageViewTests
         });
     }
 
-    private sealed record Hosted(Window Window, ScrollViewer Canvas, Grid Grid, MarkdownRichEditor Editor, DocumentSheetBackdrop Backdrop);
+    private sealed record Hosted(
+        Window Window, ScrollViewer Canvas, Grid Grid, MarkdownRichEditor Editor, DocumentSheetBackdrop Backdrop, EditorGutter Gutter);
 
-    // A Page View surface as MainWindow.xaml builds it — the canvas, the surface, the Sheet's backdrop and
-    // the editor — shown in a real window so it lays out.
-    private static Hosted Host(string markdown)
+    // A Page View surface as MainWindow.xaml builds it — the canvas, the surface, the Editor Gutter, the
+    // Sheet's backdrop and the editor — shown in a real window so it lays out.
+    private static Hosted Host(string markdown, double windowWidth = 1200)
     {
         var editor = new MarkdownRichEditor { Markdown = markdown };
         var backdrop = new DocumentSheetBackdrop { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var gutter = new EditorGutter { Editor = editor, Width = 52 };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1d, GridUnitType.Star) });
+        Grid.SetColumn(gutter, 0);
         Grid.SetColumn(backdrop, 1);
         Grid.SetColumn(editor, 1);
+        grid.Children.Add(gutter);
         grid.Children.Add(backdrop);
         grid.Children.Add(editor);
-        var canvas = new ScrollViewer { Content = grid };
+        var canvas = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var window = new Window
         {
             Content = canvas,
-            Width = 1200,
+            Width = windowWidth,
             Height = 900,
             Left = -10000,
             Top = -10000,
@@ -126,7 +130,79 @@ public sealed class PageViewTests
         PageView.SetIsEnabled(grid, true);
         window.Show();
         Settle(window);
-        return new Hosted(window, canvas, grid, editor, backdrop);
+        return new Hosted(window, canvas, grid, editor, backdrop, gutter);
+    }
+
+    // Where the Editor Gutter's left edge sits in the canvas's Viewport; negative is cut off.
+    private static double GutterLeftInCanvas(Hosted hosted) =>
+        hosted.Gutter.TranslatePoint(new Point(0, 0), hosted.Canvas).X;
+
+    [Fact]
+    public void APaneNarrowerThanTheSheet_KeepsTheGutterInView_INV058()
+    {
+        StaThread.Run(() =>
+        {
+            // 700 wide is narrower than the 52-wide gutter beside the 816-wide Sheet, as a pinned Side
+            // Dock makes the Editor Pane on a modest window.
+            var hosted = Host("A short note.", windowWidth: 700);
+
+            // Centring an over-wide Sheet would push the gutter off the canvas's left edge, Line
+            // Numbers and all; it starts at the edge instead, and the canvas scrolls sideways to the rest.
+            GutterLeftInCanvas(hosted).ShouldBeGreaterThanOrEqualTo(0d);
+            hosted.Canvas.ScrollableWidth.ShouldBeGreaterThan(0d);
+            hosted.Window.Close();
+        });
+    }
+
+    [Fact]
+    public void FourDigitLineNumbers_FitTheirColumn()
+    {
+        StaThread.Run(() =>
+        {
+            var lines = string.Join("\n\n", Enumerable.Range(0, 1100).Select(index => $"Line {index}."));
+            var hosted = Host(lines);
+            hosted.Editor.FontFamily = new System.Windows.Media.FontFamily("Segoe UI"); // the editor's own style
+            hosted.Editor.FontSize = 15;
+            Settle(hosted.Window);
+
+            // To the document's last lines — not the canvas's end, which is the blank rest of the last Page.
+            hosted.Canvas.ScrollToVerticalOffset(hosted.Editor.ExtentHeight - (hosted.Canvas.ViewportHeight / 2));
+            Settle(hosted.Window);
+
+            // Every Line Number drawn is no wider than the box it is drawn in, so none loses a digit to the
+            // gutter's clip — line 1100 shows as 1100, not as 100.
+            var numbers = hosted.Gutter.Children.OfType<TextBlock>()
+                .Where(label => label.Text.All(char.IsDigit) && label.Text.Length > 0)
+                .ToList();
+            numbers.ShouldNotBeEmpty();
+            numbers.Max(label => int.Parse(label.Text, System.Globalization.CultureInfo.InvariantCulture))
+                .ShouldBeGreaterThanOrEqualTo(1000);
+            foreach (var label in numbers)
+            {
+                var formatted = new System.Windows.Media.FormattedText(
+                    label.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new System.Windows.Media.Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch),
+                    label.FontSize, System.Windows.Media.Brushes.Black, 1d);
+                formatted.WidthIncludingTrailingWhitespace.ShouldBeLessThanOrEqualTo(label.Width, label.Text);
+            }
+
+            hosted.Window.Close();
+        });
+    }
+
+    [Fact]
+    public void APaneWiderThanTheSheet_CentresIt_INV058()
+    {
+        StaThread.Run(() =>
+        {
+            var hosted = Host("A short note.", windowWidth: 1200);
+
+            var left = GutterLeftInCanvas(hosted);
+            var right = hosted.Canvas.ViewportWidth - (left + hosted.Grid.ActualWidth);
+            Math.Abs(left - right).ShouldBeLessThan(1d);
+            hosted.Canvas.ScrollableWidth.ShouldBe(0d);
+            hosted.Window.Close();
+        });
     }
 
     private static void Settle(Window window)

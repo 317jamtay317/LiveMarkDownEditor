@@ -112,10 +112,11 @@ is re-Projected.
 
 **Find** locates every occurrence of `FindQuery` in the Visual Document and highlights them through
 the [Find Highlight Adorner](FindHighlightAdorner.md). Find is **view-only**: it highlights, scrolls,
-and selects, but never changes `Markdown` (INV-016). The scan is the pure `UI.Find.MatchScanner`,
-which snapshots the document's text, delegates the search to `UI.Find.MatchFinder`, and maps the
-Matches back to ranges — so a Match may span an inline formatting boundary but never bridges two
-blocks.
+and selects, but never changes `Markdown` (INV-016). The editor reads the document's text once into a
+`UI.Find.FindSnapshot` and keeps it until the Visual Document changes (an edit, a Fold, a fresh
+Projection), so each key typed in the Find Bar is only a text search by `UI.Find.MatchFinder`. Matches
+are kept as offsets into the snapshot and resolved to document ranges only when drawn, revealed or
+replaced (INV-097) — so a Match may span an inline formatting boundary but never bridges two blocks.
 
 **Replace** is the part that edits: it swaps a Match for the `Replacement` and Captures the result
 back into `Markdown` like any other edit (INV-022).

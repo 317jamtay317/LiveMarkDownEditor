@@ -218,9 +218,11 @@ public static partial class PageView
         }
 
         // The surface hugs [gutter | Sheet] and is centred on the canvas with equal margins, a band of
-        // canvas kept above and below it. Centring is native: the canvas does not scroll horizontally, so
-        // it measures the surface at the viewport width and HorizontalAlignment=Center centres it —
-        // reliable and free of any layout-timing recomputation.
+        // canvas kept above and below it. Centring is native: while the surface fits, the canvas arranges
+        // it at the Viewport's width and HorizontalAlignment=Center centres it. When the pane is narrower
+        // than the surface — a pinned Side Dock on a modest window — the canvas scrolls sideways instead
+        // and lays the surface out from its left edge, so the Editor Gutter is never centred off the
+        // canvas, Line Numbers and all (INV-058).
         surface.HorizontalAlignment = HorizontalAlignment.Center;
         surface.Margin = new Thickness(0d, SheetBand, 0d, SheetBand);
         SetEditorColumnWidth(surface, editor, GridLength.Auto);
@@ -228,7 +230,7 @@ public static partial class PageView
         if (canvas is not null)
         {
             canvas.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            canvas.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            canvas.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             canvas.SetResourceReference(Control.BackgroundProperty, "EditorCanvasBrush");
 
             // Reveal find matches and heading jumps by scrolling the canvas, not the editor's own (now

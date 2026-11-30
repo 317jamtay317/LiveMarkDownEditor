@@ -27,7 +27,7 @@ internal static class QuoteFormatting
         section.Padding = new Thickness(10, 0, 0, 0);
         section.Margin = BodySpacing;
         section.SetResourceReference(TextElement.ForegroundProperty, "MutedTextBrush");
-        section.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
+        section.BorderBrush = DocumentInk.Rule; // never a palette brush: recoloring a border re-formats (INV-098)
     }
 
     /// <summary>

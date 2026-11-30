@@ -71,11 +71,18 @@ public sealed partial class MarkdownRichEditor
     /// <summary>Identifies the read-only <see cref="MatchSummary"/> dependency property.</summary>
     public static readonly DependencyProperty MatchSummaryProperty = MatchSummaryPropertyKey.DependencyProperty;
 
-    // Find state: the current Matches as document ranges, and which one is the Current Match. All of
-    // it is presentation-only — none of it feeds back into Capture (INV-016).
+    // Find state: the Find Snapshot the Matches were found in, the Matches as offsets into it, and which
+    // one is the Current Match. A Match is resolved to a document range only when it is drawn, revealed
+    // or replaced (INV-097). All of it is presentation-only — none of it feeds back into Capture
+    // (INV-016).
     private FindHighlightAdorner? _findAdorner;
-    private readonly List<TextRange> _matchRanges = [];
+    private FindSnapshot? _findSnapshot;
+    private IReadOnlyList<Match> _matches = [];
     private int _currentMatch = -1;
+
+    // Whether the Visual Document has changed since the Find Snapshot was read. The snapshot is kept for
+    // the Matches already found in it until the next Find reads a fresh one (INV-097).
+    private bool _isFindSnapshotStale;
 
     // Set while a Replace All batch is running, so the per-edit Recompute is suppressed: it would
     // clear the Match ranges the batch is iterating. The batch Recomputes once when it finishes.
@@ -125,7 +132,7 @@ public sealed partial class MarkdownRichEditor
     /// </summary>
     public void ReplaceCurrentMatch()
     {
-        if (_currentMatch < 0 || _currentMatch >= _matchRanges.Count)
+        if (CurrentMatchRange() is not { } current)
         {
             return;
         }
@@ -134,7 +141,7 @@ public sealed partial class MarkdownRichEditor
         BeginChange();
         try
         {
-            MatchReplacer.Replace(_matchRanges[_currentMatch], Replacement);
+            MatchReplacer.Replace(current, Replacement);
         }
         finally
         {
@@ -157,16 +164,15 @@ public sealed partial class MarkdownRichEditor
         ExpandAllFolds();
         RecomputeMatches();
 
-        if (_matchRanges.Count == 0)
+        if (_matches.Count == 0 || _findSnapshot is null)
         {
             return;
         }
 
-        // Replace a snapshot of the ranges taken before the first edit: each Match is replaced exactly
-        // once, so a Replacement containing the query cannot cascade. The guard suppresses the
-        // per-edit Recompute (which would clear the very list being iterated); BeginChange/EndChange
-        // coalesces the batch into one undo unit.
-        var matches = _matchRanges.ToList();
+        // Replace the ranges resolved before the first edit: each Match is replaced exactly once, so a
+        // Replacement containing the query cannot cascade. The guard suppresses the per-edit Recompute;
+        // BeginChange/EndChange coalesces the batch into one undo unit.
+        var matches = _findSnapshot.RangesOf(_matches);
         _isReplacing = true;
         BeginChange();
         try
@@ -233,16 +239,22 @@ public sealed partial class MarkdownRichEditor
     // touches the Markdown source (INV-016).
     private void RecomputeMatches()
     {
-        _matchRanges.Clear();
+        _matches = [];
 
-        if (IsFindActive)
+        if (IsFindActive && !string.IsNullOrEmpty(FindQuery) && Document is { } document)
         {
-            _matchRanges.AddRange(MatchScanner.Scan(Document, FindQuery));
+            if (_findSnapshot is null || _isFindSnapshotStale || !_findSnapshot.Describes(document))
+            {
+                _findSnapshot = FindSnapshot.Of(document);
+                _isFindSnapshotStale = false;
+            }
+
+            _matches = _findSnapshot.Find(FindQuery);
         }
 
-        _currentMatch = _matchRanges.Count == 0
+        _currentMatch = _matches.Count == 0
             ? -1
-            : Math.Clamp(_currentMatch < 0 ? 0 : _currentMatch, 0, _matchRanges.Count - 1);
+            : Math.Clamp(_currentMatch < 0 ? 0 : _currentMatch, 0, _matches.Count - 1);
 
         PublishFindState();
         ScrollCurrentMatchIntoView();
@@ -251,34 +263,45 @@ public sealed partial class MarkdownRichEditor
     // Moves the Current Match forward (+1) or backward (-1), wrapping around, and reveals it.
     private void MoveCurrentMatch(int delta)
     {
-        if (_matchRanges.Count == 0)
+        if (_matches.Count == 0)
         {
             return;
         }
 
-        _currentMatch = MatchFinder.Advance(_currentMatch, delta, _matchRanges.Count);
+        _currentMatch = MatchFinder.Advance(_currentMatch, delta, _matches.Count);
         PublishFindState();
         ScrollCurrentMatchIntoView();
     }
 
+    // Any change to the Visual Document — an edit, a Fold, a fresh Projection — moves its text, so the
+    // kept Find Snapshot no longer describes it (INV-097).
+    private void DiscardFindSnapshot() => _isFindSnapshotStale = true;
+
     private void ClearFind()
     {
-        _matchRanges.Clear();
+        _findSnapshot = null;
+        _matches = [];
         _currentMatch = -1;
         PublishFindState();
     }
 
-    // Pushes the current Match ranges and counts to the adorner and the read-only properties the Find
-    // Bar binds to.
+    // The Current Match as a document range, resolved from the snapshot it was found in.
+    private TextRange? CurrentMatchRange() =>
+        _findSnapshot is not null && _currentMatch >= 0 && _currentMatch < _matches.Count
+            ? _findSnapshot.RangeOf(_matches[_currentMatch])
+            : null;
+
+    // Pushes the current Matches and counts to the adorner and the read-only properties the Find Bar
+    // binds to.
     private void PublishFindState()
     {
-        SetValue(MatchCountPropertyKey, _matchRanges.Count);
+        SetValue(MatchCountPropertyKey, _matches.Count);
         SetValue(MatchSummaryPropertyKey, BuildMatchSummary());
 
         if (_findAdorner is not null)
         {
             _findAdorner.SetColors(HighlightBrush(0.25), HighlightBrush(0.5), CurrentMatchOutline());
-            _findAdorner.Update(_matchRanges, _currentMatch);
+            _findAdorner.Update(_findSnapshot, _matches, _currentMatch);
         }
     }
 
@@ -289,19 +312,19 @@ public sealed partial class MarkdownRichEditor
             return string.Empty;
         }
 
-        return _matchRanges.Count == 0
+        return _matches.Count == 0
             ? "No results"
-            : $"{_currentMatch + 1} of {_matchRanges.Count}";
+            : $"{_currentMatch + 1} of {_matches.Count}";
     }
 
     private void ScrollCurrentMatchIntoView()
     {
-        if (_currentMatch < 0 || _currentMatch >= _matchRanges.Count)
+        if (CurrentMatchRange() is not { } current)
         {
             return;
         }
 
-        var rect = _matchRanges[_currentMatch].Start.GetCharacterRect(LogicalDirection.Forward);
+        var rect = current.Start.GetCharacterRect(LogicalDirection.Forward);
         if (rect == Rect.Empty)
         {
             return;

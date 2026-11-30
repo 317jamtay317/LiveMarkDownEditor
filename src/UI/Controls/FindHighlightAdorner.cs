@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using UI.Diagnostics;
+using UI.Find;
 using UI.Scrolling;
 
 namespace UI.Controls;
@@ -14,19 +15,19 @@ namespace UI.Controls;
 /// Markdown Document (INV-016).
 /// </summary>
 /// <remarks>
-/// The editor owns the Find computation and calls <see cref="Update"/> with the Match
-/// <see cref="TextRange"/>s and the Current Match index whenever they change. Scrolling and resizing
-/// only repaint from those ranges; they never recompute Matches.
+/// The editor owns the Find computation and calls <see cref="Update"/> with the
+/// <see cref="FindSnapshot"/>, its Matches and the Current Match index whenever they change. Matches
+/// are held as offsets into the snapshot: a repaint locates the Viewport's edges in the snapshot,
+/// slices the Matches between them, and resolves a document range only for those — so neither a query
+/// with thousands of Matches nor a scroll costs more than the Viewport shows (INV-074, INV-097).
+/// Scrolling and resizing only repaint; they never recompute Matches.
 /// </remarks>
 public sealed class FindHighlightAdorner : Adorner
 {
     private readonly RichTextBox _editor;
 
-    // The Viewport Slice index over the Matches, so a repaint measures only the highlights on screen
-    // rather than every Match in the document (INV-074).
-    private readonly EditorViewportIndex _onScreen = new();
-
-    private IReadOnlyList<TextRange> _matches = [];
+    private FindSnapshot? _snapshot;
+    private IReadOnlyList<Match> _matches = [];
     private int _currentIndex = -1;
 
     private Brush _matchBrush = Brushes.Transparent;
@@ -63,13 +64,14 @@ public sealed class FindHighlightAdorner : Adorner
     private void OnRepaintNeeded(object? sender, EventArgs e) => InvalidateVisual();
 
     /// <summary>Replaces the highlighted Matches and which one is the Current Match, then repaints.</summary>
-    /// <param name="matches">The Match ranges to highlight, in document order.</param>
+    /// <param name="snapshot">The Find Snapshot the Matches were found in; <see langword="null"/> for none.</param>
+    /// <param name="matches">The Matches to highlight, as offsets into <paramref name="snapshot"/>, in order.</param>
     /// <param name="currentIndex">The index of the Current Match, or <c>-1</c> when there is none.</param>
-    public void Update(IReadOnlyList<TextRange> matches, int currentIndex)
+    public void Update(FindSnapshot? snapshot, IReadOnlyList<Match> matches, int currentIndex)
     {
+        _snapshot = snapshot;
         _matches = matches;
         _currentIndex = currentIndex;
-        _onScreen.Rebuild(matches);
         InvalidateVisual();
     }
 
@@ -77,16 +79,19 @@ public sealed class FindHighlightAdorner : Adorner
     protected override void OnRender(DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
-        if (_matches.Count == 0)
+
+        // A snapshot of a document the editor no longer shows would resolve to positions in the old one;
+        // the editor re-finds against the new document and calls Update again.
+        if (_matches.Count == 0 || _snapshot is null || !_snapshot.Describes(_editor.Document))
         {
             return;
         }
 
         var stopwatch = ScrollProfiler.Start();
         var drawn = 0;
-        var layoutQueries = 0;
+        var layoutQueries = 2;
 
-        var slice = _onScreen.Slice(_editor, _matches.Count, ref layoutQueries);
+        var slice = OnScreen(_snapshot);
         if (slice.IsEmpty)
         {
             ScrollProfiler.Record(stopwatch, "FindHighlightAdorner.OnRender", 0, 0, layoutQueries);
@@ -98,7 +103,7 @@ public sealed class FindHighlightAdorner : Adorner
         for (var index = slice.First; index <= slice.Last; index++)
         {
             var isCurrent = index == _currentIndex;
-            if (DrawHighlight(drawingContext, _matches[index], viewportHeight, isCurrent))
+            if (DrawHighlight(drawingContext, _snapshot, _matches[index], viewportHeight, isCurrent))
             {
                 drawn++;
             }
@@ -110,10 +115,39 @@ public sealed class FindHighlightAdorner : Adorner
             stopwatch, "FindHighlightAdorner.OnRender", slice.Count, drawn, layoutQueries + (slice.Count * 2));
     }
 
-    private bool DrawHighlight(DrawingContext drawingContext, TextRange range, double viewportHeight, bool isCurrent)
+    // The Matches between the Viewport's top and bottom edges. The edges are hit-tested — two layout
+    // queries however long the document — and located in the snapshot; the bottom edge is carried to
+    // the end of its line, so a Match further along the last, partly shown line is still reached.
+    private ViewportSlice OnScreen(FindSnapshot snapshot)
     {
         try
         {
+            var top = _editor.GetPositionFromPoint(new Point(0, 0), snapToText: true);
+            var bottom = _editor.GetPositionFromPoint(new Point(0, _editor.ActualHeight), snapToText: true);
+            if (top is null || bottom is null)
+            {
+                return ViewportSlice.Empty;
+            }
+
+            var bottomLineEnd = bottom.GetLineStartPosition(1) ?? _editor.Document.ContentEnd;
+            return MatchFinder.Within(_matches, snapshot.OffsetOf(top), snapshot.OffsetOf(bottomLineEnd));
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            return ViewportSlice.Empty;
+        }
+    }
+
+    private bool DrawHighlight(
+        DrawingContext drawingContext, FindSnapshot snapshot, Match match, double viewportHeight, bool isCurrent)
+    {
+        try
+        {
+            if (snapshot.RangeOf(match) is not { } range)
+            {
+                return false;
+            }
+
             var startRect = range.Start.GetCharacterRect(LogicalDirection.Forward);
             var endRect = range.End.GetCharacterRect(LogicalDirection.Backward);
             if (startRect == Rect.Empty || endRect == Rect.Empty)

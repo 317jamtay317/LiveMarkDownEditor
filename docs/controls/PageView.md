@@ -63,9 +63,12 @@ editor, inside an outer `ScrollViewer` (the canvas). On enter it:
 - **hands the paper to the [DocumentSheetBackdrop](DocumentSheetBackdrop.md)** by making the editor's
   `Background` transparent, so the Sheet's fill and its Page Break rules are drawn *behind* the Visual
   Document and a break passes under the text instead of striking through it;
-- **centres the pair on the canvas** natively — the canvas does not scroll horizontally, so it measures
-  the surface at the viewport width and `HorizontalAlignment=Center` centres it with equal gray margins
-  on both sides, reliably and free of any layout-timing recomputation;
+- **centres the pair on the canvas** natively — while the pair fits, the canvas arranges the surface at
+  the viewport width and `HorizontalAlignment=Center` centres it with equal gray margins on both sides,
+  free of any layout-timing recomputation. The canvas's horizontal scroll bar is `Auto`, so when the
+  Editor Pane is narrower than the pair (a pinned Side Dock on a modest window) the surface starts at
+  the canvas's left edge and the canvas scrolls sideways to the rest, instead of centring the Editor
+  Gutter off-screen (INV-058);
 - **paints the canvas** with `EditorCanvasBrush` (darker than the Sheet, so the page edge reads);
 - **follows the caret** by scrolling the canvas to keep it a margin away from the Viewport's edges as
   the user types or navigates;

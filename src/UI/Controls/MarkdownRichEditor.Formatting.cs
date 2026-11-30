@@ -255,6 +255,27 @@ public sealed partial class MarkdownRichEditor
     /// </returns>
     public bool ToggleTaskMarkerAt(TextPointer? position) => TaskMarkerEditing.Toggle(this, position);
 
+    /// <summary>
+    /// The pointer cursor the editor shows over <paramref name="position"/> in place of its I-beam: the
+    /// hand over a Task Marker's checkbox, since a click there toggles it rather than placing the caret
+    /// (INV-024). <see langword="null"/> everywhere else, which leaves the editor's own cursor alone.
+    /// </summary>
+    /// <param name="position">The position under the pointer, as a hit-test without snapping finds it.</param>
+    /// <returns>The cursor to show, or <see langword="null"/> to keep the editor's own.</returns>
+    public Cursor? PointerCursorAt(TextPointer? position) =>
+        TaskMarkerEditing.MarkerAt(position) is not null ? Cursors.Hand : null;
+
+    // Asks what is under the pointer the same way a click does (snapToText off, so only the checkbox
+    // itself counts), and overrides the editor's I-beam only where a click would do something else.
+    private void OnQueryPointerCursor(object sender, QueryCursorEventArgs e)
+    {
+        if (PointerCursorAt(GetPositionFromPoint(e.GetPosition(this), snapToText: false)) is { } cursor)
+        {
+            e.Cursor = cursor;
+            e.Handled = true;
+        }
+    }
+
     /// <inheritdoc />
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
