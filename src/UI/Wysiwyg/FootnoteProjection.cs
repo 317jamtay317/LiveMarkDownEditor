@@ -133,8 +133,8 @@ internal static class FootnoteProjection
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(0, 10, 0, 0),
             Margin = new Thickness(0, 24, 0, 0),
+            BorderBrush = DocumentInk.Rule, // never a palette brush: recoloring a border re-formats (INV-098)
         };
-        section.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
         return section;
     }
 

@@ -17,7 +17,6 @@ namespace UI.Wysiwyg;
 internal static class TableEditing
 {
     // The palette key Row Banding's shade is looked up by, in both the light and the dark palette.
-    private const string RowBandingBrushKey = "RowBandingBrush";
 
     /// <summary>Whether <paramref name="position"/> sits inside a Table.</summary>
     /// <param name="position">The position to classify (typically the caret).</param>
@@ -300,11 +299,11 @@ internal static class TableEditing
     /// </summary>
     /// <param name="table">The Table to re-band.</param>
     /// <remarks>
-    /// The shade is assigned as a reference to the palette's <c>RowBandingBrush</c> rather than a fixed
-    /// color, so a theme change recolors the rows in place without the Visual Document being
-    /// re-formatted (the Code Shading rule of INV-017, reached for a Table row). It is a background on
-    /// the row rather than an overlay because a row already *is* a rectangle the layout knows the
-    /// bounds of — there is nothing for an adorner to compute.
+    /// The shade is <see cref="DocumentInk.RowBand"/>, a fixed translucent tint that reads over both
+    /// palettes — never the palette's own brush, because WPF re-formats every row holding a background
+    /// brush whose color changes, and a theme change would then re-format the whole document (INV-098).
+    /// It is a background on the row rather than an overlay because a row already *is* a rectangle the
+    /// layout knows the bounds of — there is nothing for an adorner to compute.
     /// </remarks>
     internal static void RefreshRowBanding(WpfTable table)
     {
@@ -327,7 +326,7 @@ internal static class TableEditing
             // the row below it, and the shade read as a rhythm rather than as one thick stripe.
             if (++bodyPosition % 2 == 0)
             {
-                row.SetResourceReference(TextElement.BackgroundProperty, RowBandingBrushKey);
+                row.Background = DocumentInk.RowBand;
             }
             else
             {
@@ -354,8 +353,8 @@ internal static class TableEditing
         {
             BorderThickness = new Thickness(0.5),
             Padding = new Thickness(6, 3, 6, 3),
+            BorderBrush = DocumentInk.Rule, // never a palette brush: recoloring a border re-formats (INV-098)
         };
-        cell.SetResourceReference(Block.BorderBrushProperty, "BorderBrush");
         return cell;
     }
 
