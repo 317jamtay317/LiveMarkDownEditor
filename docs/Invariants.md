@@ -462,13 +462,15 @@ and tested.
   in precisely that one marker — and it Captures as canonical Markdown, so Round-Tripping the result
   preserves its semantics (INV-004) and converges (INV-005). Toggling is reachable **only** by
   clicking a Task Marker itself: a click anywhere else in the Visual Document places the caret as it
-  always has and never toggles a marker. Because a Task Marker's checked state is carried by its role
+  always has and never toggles a marker. The pointer says so before the click: over a Task Marker's
+  checkbox it is a hand, and everywhere else the editor's I-beam. Because a Task Marker's checked state is carried by its role
   rather than by the glyph the user sees, a toggle updates both together — the glyph and the role can
   never disagree about whether the task is checked.
 - **Enforced by:** `TaskMarkerEditing`, which resolves the clicked position to a `TaskMarkerRole`-tagged
   `Run` (returning without an edit when the click is not on one) and replaces both that `Run`'s `Tag`
   and its glyph in a single `BeginChange`/`EndChange` unit, and `MarkdownRichEditor.OnPreviewMouseLeftButtonDown`,
-  which only forwards the click and lets it fall through to normal caret placement otherwise.
+  which only forwards the click and lets it fall through to normal caret placement otherwise;
+  `MarkdownRichEditor.PointerCursorAt`, which the editor's cursor query asks through the same hit-test.
 - **Tested by:** `MarkdownRichEditorTaskMarkerTests.*_INV024`.
 
 ### INV-025 — A Conflict Difference compares Canonical Markdown
@@ -1373,6 +1375,10 @@ and tested.
     drawn as a rule across the Sheet, behind the Visual Document so it never strikes through text.
     Content flows continuously across it: a Page Break moves nothing onto the next Page, and like the
     Sheet itself it changes no Markdown Document and no Capture.
+  - **The Editor Gutter is never cut off.** The Sheet and the Editor Gutter beside it are centred on the
+    canvas while they fit. When the Editor Pane is narrower than the two together — a pinned Side Dock on
+    a modest window — they start at the canvas's left edge and the canvas scrolls sideways to the rest,
+    rather than centring the Line Numbers off its left edge.
 - **Why:** A `RichTextBox` lays its whole `FlowDocument` out at once — it does not virtualise — and a
   projected GFM table is a WPF `Table` with no fixed width, so it fills whatever width it is given. On
   an unbounded editing surface a table therefore spans the entire pane while prose wraps to a
@@ -1400,7 +1406,8 @@ and tested.
   Pages; `TrailingSpaceFor` fills out the rest of the last Page without ever going negative; and the
   arithmetic holds at the landscape page height too) and `WorkspaceViewModelPageViewTests` (Page
   View is on by default; `TogglePageViewCommand` flips it; and toggling it leaves the Active Session's
-  Markdown Document unchanged).
+  Markdown Document unchanged), and `PageViewTests.APaneNarrowerThanTheSheet_KeepsTheGutterInView_INV058`
+  and `PageViewTests.APaneWiderThanTheSheet_CentresIt_INV058`.
 
 ### INV-059 — Compact Layout is width-driven, view-only, and reversible
 - **Statement:** When the Workspace's available width is too small to show the Visual Document at its
@@ -1833,8 +1840,8 @@ and tested.
 - **Enforced by:** `TableEditing.RefreshRowBanding`, the one place a row's shade is decided, called by
   the Projector when it composes a loaded Table and by Insert Table / Add Row / Remove Row after they
   change which rows there are — the same shared-seam discipline the rest of the Table actions follow
-  (INV-018). It assigns the shade through a `DynamicResource` reference to `RowBandingBrush`, so a
-  theme change recolors the rows without the document being re-formatted (INV-017). The Capturer reads
+  (INV-018). It assigns the shade as Document Ink (`DocumentInk.RowBand`), so a theme change has
+  nothing in the document to recolor and never re-formats it (INV-098). The Capturer reads
   nothing but cell content, alignment, and the header flag, so a shade cannot reach the Markdown. The
   Standalone Page's stylesheet bands with `tbody tr:nth-child(even)` and the PDF's `TableWriter` shades
   the same rows.
@@ -2755,6 +2762,56 @@ and tested.
   canvas in step both ways, and sizes the `DocumentSheetBackdrop` to the whole Sheet; and
   `DocumentSheetBackdrop`, which draws the paper, its edge and the Page Breaks.
 - **Tested by:** `SheetWindowTests.*_INV096` and `PageViewTests.*_INV096`.
+
+### INV-097 — A Find costs by the document once, not by the document per Match
+- **Statement:** Finding a query in the Visual Document (INV-016) reads the document's text once and
+  resolves every Match in a single pass forward through it, so the work grows with the length of the
+  document plus the number of Matches — never with their product. Four rules bound it:
+  - **One pass resolves every Match.** Matches are found in document order, so the text run each one
+    starts and ends in is found by moving forward from the previous Match's, never by searching again
+    from the start of the document.
+  - **A query change re-reads nothing.** The Find Snapshot — the document's plain text and where each
+    run of it sits — is kept until the Visual Document changes. Typing in the Find Bar searches the
+    kept snapshot again; an edit, a Fold or a fresh Projection discards it, and the next Find reads it
+    afresh.
+  - **A query is compared character by character.** A Match is found ignoring case but comparing each
+    character as itself (an ordinal comparison), never by the rules of a culture — which, once the text
+    holds anything beyond ASCII, cost hundreds of milliseconds per one-letter query.
+  - **A Match is resolved only when it is used.** Matches are kept as offsets into the Find Snapshot;
+    one becomes a document range only when it is drawn (the Viewport's Matches, INV-074), revealed
+    (the Current Match) or replaced. Replace All resolves them all, in the one forward pass.
+  The Matches found are exactly those a search from scratch would find, in the same order (INV-016).
+- **Why:** In a 730 KB document a one-letter query has over twelve thousand Matches, and each was
+  resolved by scanning the document's twenty-three thousand text runs from the top — over four seconds
+  on the UI thread for every key typed in the Find Bar.
+- **Enforced by:** `FindSnapshot`, which holds the text and its runs, finds Matches as offsets, and
+  resolves them on demand or in one forward pass; `MatchFinder.Within`, which slices the Matches the
+  Viewport reaches; `FindHighlightAdorner`, which resolves only that slice; and `MarkdownRichEditor`,
+  which keeps its Find Snapshot until the Visual Document changes.
+- **Tested by:** `FindSnapshotTests.*_INV097`, `MatchFinderTests.*_INV097` and
+  `MarkdownRichEditorFindSnapshotTests.*_INV097`.
+
+### INV-098 — A theme change never re-formats the Visual Document
+- **Statement:** Switching between the light and the dark theme repaints the Visual Document but never
+  re-formats it, however long it is. Two rules bound it:
+  - **Text follows the palette.** The document's text colors — its ordinary text, a Block Quote's muted
+    text, a Code Span, a Footnote Reference, Syntax Highlighting — are palette brushes recolored in
+    place, which WPF repaints without re-formatting anything.
+  - **Rules and shades are Document Ink.** Everything the document draws as a border or a background —
+    a Table cell's border, a Banded Row (INV-068), a Block Quote's bar, a thematic break, the Footnote
+    Section's divider — is **Document Ink**: a fixed translucent color that reads over each palette's
+    paper as that palette's own border or band. A theme change has nothing of it to recolor. (Code
+    Shading and the other overlays are drawn outside the document altogether — INV-017, INV-060.)
+- **Why:** WPF re-formats a text element whenever the brush on its border or background changes color,
+  not only when it is replaced — unlike a foreground brush, which it only repaints. Every Table cell's
+  border and every Banded Row held a palette brush, so in a 730 KB document with 1,600 Table rows each
+  theme switch re-formatted almost the whole document: two seconds on the UI thread, more on a slower
+  machine.
+- **Enforced by:** `DocumentInk`, the frozen Document Ink brushes; the Projector's thematic break,
+  `QuoteFormatting.ApplyQuote`, `FootnoteProjection.CreateEmptySection`, and `TableEditing.WrapCell` and
+  `RefreshRowBanding`, the only places the Visual Document is given a border or a background, all of
+  which assign it.
+- **Tested by:** `DocumentInkTests.*_INV098` and `MarkdownRichEditorRowBandingTests.*_INV098`.
 
 <!--
 Add new invariants above using the next INV-### number. Never reuse a retired number.
