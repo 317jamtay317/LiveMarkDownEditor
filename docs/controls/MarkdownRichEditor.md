@@ -229,18 +229,28 @@ handling text-changed directly.
   - WPF does not account for a `RichTextBox`'s `Padding` when a drag *extends* a selection on a
     surface whose own scrolling is off — the moving end lands `Padding.Top` pixels below the pointer.
     The mouse-*down* is unaffected, and so is `GetPositionFromPoint`, which is what made this look
-    like a runaway selection rather than an offset one. Page View is exactly that surface (its
-    scrolling is disabled so the canvas scrolls the Sheet), and its Print Margins were an inch of
+    like a runaway selection rather than an offset one. Page View used to be exactly that surface (its
+    scrolling was disabled so the canvas scrolled the Sheet), and its Print Margins were an inch of
     padding — so a drag inside a short document jumped to its last line. The inset therefore rides on
     `ContentInset`, which the control applies to `Document.PagePadding`: it looks the same and *is*
     part of the text layout. It is re-applied after every projection, because a projection mints a
-    fresh Visual Document.
+    fresh Visual Document, and in `OnApplyTemplate`, because a `RichTextBox` resets its document's page
+    padding when it takes up its template.
+- **Large documents (INV-094, INV-095).** An edit re-Captures only the top-level blocks it changed
+  (`IncrementalCapture`, told which blocks by `ChangedBlocks` and the caret and selection), and the
+  Status Bar's counts and caret line catch up once typing or caret movement pauses — so a keystroke in
+  a 730 KB document costs a couple of milliseconds rather than a hundred and fifty. A Large Document
+  (64 KB of source or more) is opened by Progressive Projection: the first piece is shown at once and the
+  rest is added at background priority while the editor is read-only and Captures nothing; `Markdown`
+  stays the whole source throughout, and a newer source abandons the rest of an older one. Mermaid
+  Diagrams are rendered as they near the Viewport (INV-047).
 - **Live external updates:** when the bound Editor Session replaces `Markdown` (e.g. the Watched
   File changed on disk), the Visual Document is re-Projected to match.
 - **Page View:** by default the Visual Document is laid out on a Document Sheet of whole 8.5 × 11 Pages
   floating on a canvas (like a word processor), confining every element — tables included — to one page
-  width and growing a Page as soon as the content needs it. This is the [PageView](PageView.md)
-  behaviour, not this control: the editor exposes only a small `RevealRectOverride` seam so find-match
+  width and growing a Page as soon as the content needs it. The editor covers only the **Sheet Window**
+  — the part of the Sheet the canvas shows — and scrolls itself to match it, so WPF lays out only the
+  lines on screen (INV-096). This is the [PageView](PageView.md) behaviour, not this control: the editor exposes only a small `RevealRectOverride` seam so find-match
   and heading jumps scroll the canvas in Page View, and in Page View it goes transparent so the
   [DocumentSheetBackdrop](DocumentSheetBackdrop.md) can draw the paper and the Page Breaks behind the
   text (INV-058).

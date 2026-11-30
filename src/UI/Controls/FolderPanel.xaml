@@ -139,6 +139,12 @@
             <DataTrigger Binding="{Binding Kind}" Value="File">
                 <Setter TargetName="NodeIcon" Property="Data" Value="{StaticResource Icon.MarkdownFile}" />
             </DataTrigger>
+            <!-- An Unread Folder's placeholder row (INV-091): no glyph, just a muted "Loading..." note. -->
+            <DataTrigger Binding="{Binding IsPlaceholder}" Value="True">
+                <Setter TargetName="NodeIcon" Property="Visibility" Value="Collapsed" />
+                <Setter TargetName="NameText" Property="FontStyle" Value="Italic" />
+                <Setter TargetName="NameText" Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+            </DataTrigger>
             <DataTrigger Binding="{Binding IsRenaming}" Value="True">
                 <Setter TargetName="NameText" Property="Visibility" Value="Collapsed" />
                 <Setter TargetName="NameEditor" Property="Visibility" Value="Visible" />

@@ -35,25 +35,31 @@ no longer tracks the pane.
 The behaviour is attached to the surface `Grid` that holds the [Editor Gutter](EditorGutter.md) and the
 editor, inside an outer `ScrollViewer` (the canvas). On enter it:
 
-- **stops the editor scrolling itself** (`VerticalScrollBarVisibility = Disabled`) so it grows to its
-  content's full height and the whole Sheet moves as one piece when the canvas scrolls;
+- **covers only the Sheet Window** (INV-096). The canvas scrolls the whole Sheet as one piece, as it
+  looks to the user, but the editor is only as tall as the part of the Sheet the canvas shows — cut off
+  where the content ends — and is placed there (its `Margin.Top` and `Height`, and the Editor Gutter's
+  alongside). It scrolls itself, with its scroll bar hidden (`VerticalScrollBarVisibility = Hidden`),
+  to the window's top, so every line is drawn exactly where the whole Sheet would put it while WPF lays
+  out only the lines on screen. Laid out at the full height of its document instead, the editor made
+  WPF rebuild the drawing of every line on every layout pass — fifteen seconds of every twenty in a
+  730 KB document. The pure `SheetWindow` works the window out; the canvas's `ScrollChanged` moves it,
+  and the editor scrolling itself (typing past the window's edge, a selection dragged beyond it) scrolls
+  the canvas to match. The offset Page View last asked the editor for is remembered, so a resize that
+  reports the editor's offset before a pending scroll lands never pushes the canvas back;
 - **fixes the editor to the Sheet** — `Width` at the Page Setup's oriented page width, its Print
-  Margins as the editor's `ContentInset`, a 1px edge — and its Grid column to `Auto`, so
-  `[gutter | Sheet]` hugs its content. Changing the `Setup` while in Page View re-lays the Sheet out
-  (INV-061). The Margins ride on the `ContentInset` (which reaches the Visual Document's own page
-  padding) rather than on the editor's `Padding`, because WPF does not account for a `RichTextBox`'s
-  padding when a drag extends a selection on a surface whose own scrolling is off — which is exactly
-  this surface, so an inch of Page Margin dragged the selection an inch down the page (INV-079). The
-  editor's own `Padding` is zeroed while Page View is on, so the Margins are exactly what the Page
-  Setup asked for rather than the Margins plus the ordinary reading gutter;
-- **snaps the Sheet to whole Pages**: the filler `DocumentSheet.TrailingSpaceFor` asks for — at the
-  Page Setup's oriented page height — is added to the Sheet's bottom page margin, so a short document
-  still shows a full Page and the Sheet gains its next Page the moment the content outgrows the last.
-  It re-snaps on the editor's
-  `SizeChanged` — the one signal that covers every way the content's height can change (typing, a
-  reload, an Unfold) — coalesced to one snap per dispatcher cycle, since setting the filler resizes the
-  Sheet and lands straight back there. Because the filler rides on the page margin, the Sheet's own
-  height stays the measure of the content: subtracting the filler back off recovers it;
+  Margins as the editor's `ContentInset` — and its Grid column to `Auto`, so `[gutter | Sheet]` hugs its
+  content. Changing the `Setup` while in Page View re-lays the Sheet out (INV-061). The Margins ride on
+  the `ContentInset` (which reaches the Visual Document's own page padding) rather than on the editor's
+  `Padding`, because WPF does not account for a `RichTextBox`'s padding when a drag extends a selection
+  on a surface whose own scrolling is off, so an inch of Page Margin once dragged the selection an inch
+  down the page (INV-079). The editor's own `Padding` is zeroed while Page View is on, so the Margins are
+  exactly what the Page Setup asked for;
+- **sizes the Sheet in whole Pages**: the [DocumentSheetBackdrop](DocumentSheetBackdrop.md) is made
+  `DocumentSheet.HeightFor` the editor's content height — at the Page Setup's oriented page height — so
+  a short document still shows a full Page and the Sheet gains its next Page the moment the content
+  outgrows the last. That height is the canvas's extent, so the scroll bar covers the whole Sheet. It is
+  recomputed when the editor's extent changes. The filler is only drawn: it never touches the editor or
+  its Visual Document, whose page padding would re-lay out every line each time it changed;
 - **hands the paper to the [DocumentSheetBackdrop](DocumentSheetBackdrop.md)** by making the editor's
   `Background` transparent, so the Sheet's fill and its Page Break rules are drawn *behind* the Visual
   Document and a break passes under the text instead of striking through it;
@@ -61,13 +67,13 @@ editor, inside an outer `ScrollViewer` (the canvas). On enter it:
   the surface at the viewport width and `HorizontalAlignment=Center` centres it with equal gray margins
   on both sides, reliably and free of any layout-timing recomputation;
 - **paints the canvas** with `EditorCanvasBrush` (darker than the Sheet, so the page edge reads);
-- **follows the caret** by scrolling the canvas to keep it in view as the user types or navigates
-  (the editor's own caret-into-view is disabled with its scroll);
-- **re-points [Scroll Sync](../Invariants.md#inv-015)** so the Source Panel syncs to the canvas rather
-  than the editor, which no longer scrolls itself.
+- **follows the caret** by scrolling the canvas to keep it a margin away from the Viewport's edges as
+  the user types or navigates;
+- **re-points [Scroll Sync](../Invariants.md#inv-015)** so the Source Panel syncs to the canvas, which is
+  what the user scrolls.
 
 On exit it restores every one of these to the plain full-pane surface, and the editor scrolls itself
-again exactly as before.
+again exactly as before, keeping the place it was scrolled to.
 
 ## Attached properties
 

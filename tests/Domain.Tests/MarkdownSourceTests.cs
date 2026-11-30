@@ -43,4 +43,14 @@ public sealed class MarkdownSourceTests
     {
         MarkdownSource.Empty.Text.ShouldBe("");
     }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(MarkdownSource.LargeDocumentLength - 1, false)]
+    [InlineData(MarkdownSource.LargeDocumentLength, true)]
+    [InlineData(MarkdownSource.LargeDocumentLength * 10, true)]
+    public void IsLargeDocument_IsSixtyFourKilobytesOfSourceOrMore_INV095(int length, bool large)
+    {
+        new MarkdownSource(new string('x', length)).IsLargeDocument.ShouldBe(large);
+    }
 }

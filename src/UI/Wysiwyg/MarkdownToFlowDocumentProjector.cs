@@ -48,32 +48,53 @@ public sealed class MarkdownToFlowDocumentProjector
     /// <returns>A <see cref="FlowDocument"/> presenting the formatted content.</returns>
     public FlowDocument Project(string markdown, string? baseDirectory = null)
     {
+        // Projecting in one go is Progressive Projection run to the end, so the two can never differ (INV-095).
+        var projection = Begin(markdown, baseDirectory);
+        while (projection.ProjectNext(int.MaxValue))
+        {
+        }
+
+        return projection.Document;
+    }
+
+    /// <summary>
+    /// Begins a Progressive Projection of Markdown source text (INV-095): the source is parsed now, and
+    /// its blocks are Projected into the returned projection's Visual Document a piece at a time. Run to
+    /// the end, it gives exactly what <see cref="Project"/> gives.
+    /// </summary>
+    /// <param name="markdown">The Markdown source text. <see langword="null"/> is treated as empty.</param>
+    /// <param name="baseDirectory">The Base Directory a relative Image Source resolves against (INV-031).</param>
+    /// <returns>The projection, with nothing Projected yet.</returns>
+    internal ProgressiveProjection Begin(string? markdown, string? baseDirectory = null)
+    {
         var text = markdown ?? string.Empty;
-        var pipeline = GfmPipeline.Create();
-        var ast = Markdig.Markdown.Parse(text, pipeline);
+        var ast = Markdig.Markdown.Parse(text, GfmPipeline.Create());
 
         // Where each block came from in the source, recorded on the block itself. It is what lets a
         // line-based comparison of source text — the Reload Difference behind the Change Highlight —
         // be shown against the Visual Document (INV-060).
         var lines = new SourceLineIndex(text);
 
-        var document = new FlowDocument();
-
-        // Where each projected block began in the source. A Footnote Definition is shown in the
-        // Footnote Section at the end but captured where it was *authored*, so it remembers the block
-        // it followed (INV-065).
-        var anchors = new List<(int Line, WpfBlock Block)>();
-        foreach (var block in ast)
-        {
-            var projected = ProjectBlock(block, baseDirectory);
-            if (projected is not null)
+        return new ProgressiveProjection(
+            ast,
+            block =>
             {
-                SourceLines.SetRange(projected, lines.RangeOf(block.Line, block.Span.End));
-                document.Blocks.Add(projected);
-                anchors.Add((block.Line, projected));
-            }
-        }
+                var projected = ProjectBlock(block, baseDirectory);
+                if (projected is not null)
+                {
+                    SourceLines.SetRange(projected, lines.RangeOf(block.Line, block.Span.End));
+                }
 
+                return projected;
+            },
+            (document, anchors) => Finish(document, ast, anchors, baseDirectory));
+    }
+
+    // What follows the last authored block: the caret's line after a trailing Block Island, the Footnote
+    // Section, and the one empty paragraph a document of no blocks needs.
+    private static void Finish(
+        FlowDocument document, Markdig.Syntax.MarkdownDocument ast, IReadOnlyList<(int Line, WpfBlock Block)> anchors, string? baseDirectory)
+    {
         // A document ending in a Block Island — a Table or a Mermaid Diagram — leaves the caret
         // nowhere to type below it, so it gets the same trailing line an inserted one does
         // (INV-055). Capture drops that empty paragraph again, so this costs the source nothing and
@@ -90,7 +111,7 @@ public sealed class MarkdownToFlowDocumentProjector
         if (footnotes.Count > 0)
         {
             document.Blocks.Add(FootnoteProjection.CreateSection(
-                footnotes, anchors, block => ProjectBlock(block, baseDirectory)));
+                footnotes, [.. anchors], block => ProjectBlock(block, baseDirectory)));
         }
 
         // Markdown holding no block at all — an empty document, or nothing but whitespace — would
@@ -101,8 +122,6 @@ public sealed class MarkdownToFlowDocumentProjector
         {
             document.Blocks.Add(new Paragraph { Margin = BodySpacing });
         }
-
-        return document;
     }
 
     private static WpfBlock? ProjectBlock(Markdig.Syntax.Block block, string? baseDirectory)

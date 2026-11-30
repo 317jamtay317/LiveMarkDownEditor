@@ -203,7 +203,9 @@ public sealed partial class FolderWorkspaceViewModel : ObservableObject, IDispos
 
         try
         {
-            var listing = await _reader.ReadListingAsync(root).ConfigureAwait(true);
+            var listing = await ReReadFoldersAsync(root, await _reader.ReadListingAsync(root).ConfigureAwait(true))
+                .ConfigureAwait(true);
+            _listing = listing;
             Folder = FolderWorkspace.From(root, listing);
         }
         catch (IOException)
@@ -272,6 +274,7 @@ public sealed partial class FolderWorkspaceViewModel : ObservableObject, IDispos
         // A different root is a different tree, so nothing in the old one stays selected — but the new
         // one highlights the Active Session's File when it holds it (INV-083).
         SelectedEntry = null;
+        ForgetReadFolders(listing);
         Folder = FolderWorkspace.From(rootPath, listing);
         FollowActiveFile();
         _watcher.StopWatching();

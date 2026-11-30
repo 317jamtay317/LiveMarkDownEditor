@@ -93,4 +93,41 @@ public sealed class WorkspaceViewModelPageViewTests
 
         workspace.ActiveSession.Markdown.ShouldBe(before);
     }
+
+    private static readonly string Large = new('x', Domain.MarkdownSource.LargeDocumentLength);
+
+    [Fact]
+    public void SourceSpellCheck_IsOnOnlyWhileTheSourcePanelIsShown_INV095()
+    {
+        var workspace = CreateWorkspace();
+        workspace.ActiveSession!.Markdown = "# Notes";
+
+        workspace.IsSourceSpellCheckEnabled.ShouldBeFalse();
+
+        workspace.ToggleSourcePanelCommand.Execute(null);
+
+        workspace.IsSourcePanelVisible.ShouldBeTrue();
+        workspace.IsSourceSpellCheckEnabled.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void SourceSpellCheck_IsOffForALargeDocument_AndRaisedAsAnEditCrossesTheThreshold_INV095()
+    {
+        var workspace = CreateWorkspace();
+        workspace.ToggleSourcePanelCommand.Execute(null);
+        workspace.ActiveSession!.Markdown = "# Notes";
+        var raised = new List<string?>();
+        workspace.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        workspace.ActiveSession.Markdown = Large;
+
+        workspace.IsSourceSpellCheckEnabled.ShouldBeFalse();
+        raised.ShouldContain(nameof(WorkspaceViewModel.IsSourceSpellCheckEnabled));
+
+        raised.Clear();
+        workspace.ActiveSession.Markdown = "# Small again";
+
+        workspace.IsSourceSpellCheckEnabled.ShouldBeTrue();
+        raised.ShouldContain(nameof(WorkspaceViewModel.IsSourceSpellCheckEnabled));
+    }
 }

@@ -88,6 +88,7 @@ public sealed partial class FolderPanel : TreeView
         CommandBindings.Add(new CommandBinding(EditFileName, OnEditFileName, OnCanEditFileName));
         CommandBindings.Add(new CommandBinding(CreateFolder, OnCreateFolder, OnCanCreateFolder));
         CommandBindings.Add(new CommandBinding(CreateFile, OnCreateFile, OnCanCreateFile));
+        AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(OnRowExpanded));
     }
 
     /// <summary>The Folder Workspace whose Folder Tree this panel lists. Its entries are the tree's roots.</summary>

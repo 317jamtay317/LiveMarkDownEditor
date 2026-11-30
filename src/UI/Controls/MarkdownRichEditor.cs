@@ -50,8 +50,9 @@ public sealed partial class MarkdownRichEditor : RichTextBox
     /// <summary>
     /// Identifies the <see cref="BaseDirectory"/> dependency property. It is the folder the bound
     /// Editor Session's file lives in, and the folder a relative Image Source resolves against
-    /// (INV-031). Changing it re-projects, because the same source text against a different Base
-    /// Directory names different pictures (INV-003).
+    /// (INV-031). Changing it re-projects a document holding an Image or a Video, because the same source
+    /// text against a different Base Directory names different pictures (INV-003); a document holding
+    /// neither looks the same from any folder, so it is left as it is.
     /// </summary>
     public static readonly DependencyProperty BaseDirectoryProperty = DependencyProperty.Register(
         nameof(BaseDirectory),
@@ -73,6 +74,7 @@ public sealed partial class MarkdownRichEditor : RichTextBox
 
     private readonly MarkdownToFlowDocumentProjector _projector = new();
     private readonly FlowDocumentToMarkdownCapturer _capturer = new();
+    private readonly IncrementalCapture _incrementalCapture = new();
 
     private bool _isSynchronising;
     private string _lastCaptured = string.Empty;
@@ -207,7 +209,7 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         // listens to keep the Current Section's Outline Entry highlighted.
         SelectionChanged += (_, _) =>
         {
-            UpdateCaretStatus();
+            ScheduleCaretStatus();
             UpdateDiagramSource();
             CurrentSectionChanged?.Invoke(this, EventArgs.Empty);
         };
@@ -229,6 +231,7 @@ public sealed partial class MarkdownRichEditor : RichTextBox
             AttachCodeShading();
             AttachSpellCheck();
             AttachFind();
+            WatchDiagramViewport();
         };
     }
 
@@ -292,6 +295,18 @@ public sealed partial class MarkdownRichEditor : RichTextBox
     private static void OnContentInsetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MarkdownRichEditor)d).ApplyContentInset();
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// A <see cref="RichTextBox"/> resets its Visual Document's page padding to its own default when it
+    /// takes up its template, which for a document Projected before the editor is shown wipes out the
+    /// Content Inset — so it is applied again once the template is in place (INV-079).
+    /// </remarks>
+    public override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        ApplyContentInset();
+    }
+
     // The inset lives on the document, and a projection mints a new one, so it is re-applied there too.
     private void ApplyContentInset()
     {
@@ -323,51 +338,13 @@ public sealed partial class MarkdownRichEditor : RichTextBox
     // saved to a new folder — or an unsaved one gaining its first file — must re-project (INV-031).
     private static void OnBaseDirectoryChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
+        // Only an Image or a Video (both written `![...]`) resolves against the Base Directory, so a document
+        // holding neither looks the same from any folder — and switching to a Tab sets its Markdown and then
+        // its Base Directory, which would otherwise Project a large document twice in a row.
         var editor = (MarkdownRichEditor)d;
-        if (!editor._isSynchronising)
+        if (!editor._isSynchronising && editor.Markdown.Contains("![", StringComparison.Ordinal))
         {
             editor.ProjectFromMarkdown(editor.Markdown);
-        }
-    }
-
-    private void ProjectFromMarkdown(string markdown)
-    {
-        _isSynchronising = true;
-        try
-        {
-            // Fold state references the outgoing document's blocks; a fresh projection clears it.
-            _foldedBodies.Clear();
-            Document = _projector.Project(markdown, BaseDirectory);
-            ApplyContentInset();
-
-            // Color each Code Block by its Highlighting Language. Inside the guard, so the Runs it
-            // rebuilds raise no Capture — the coloring is view-only (INV-064).
-            _pendingReHighlight = null;
-            HighlightAllCodeBlocks();
-        }
-        finally
-        {
-            _isSynchronising = false;
-        }
-
-        // Track the source now shown so the echo check in OnMarkdownChanged reflects the current
-        // Visual Document. Without this, re-binding to a different session whose Markdown happens to
-        // equal the stale value (e.g. switching back to an empty tab) would be mistaken for an echo
-        // and skip re-projection, leaving the previous document visible.
-        _lastCaptured = markdown;
-
-        // Render each Mermaid Diagram's picture into its inline view (async — INV-047). The picture
-        // arrives after this projection and changes no structure (INV-003); it is cached by source and
-        // theme, so an unchanged diagram is not re-rendered as the user types elsewhere.
-        _diagramRenderer.RenderAll(Document, DiagramImageRenderer, IsDarkTheme);
-
-        InvalidateOutline();
-
-        // A fresh document invalidates the Match ranges (they point into the old one); re-run the Find
-        // once the new document has laid out so the highlights follow the content.
-        if (IsFindActive)
-        {
-            Dispatcher.BeginInvoke(RecomputeMatches, DispatcherPriority.Loaded);
         }
     }
 
@@ -377,10 +354,25 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         base.OnTextChanged(e);
 
         // The Status Bar counts follow the visible document, whether the change was a user edit or a
-        // fresh projection (which returns below before Capturing).
-        UpdateStatistics();
+        // fresh projection (which returns below before Capturing). A projection is counted at once; an
+        // edit is counted once the typing pauses, since counting reads the whole document (INV-094).
+        // While a Large Document loads, each piece is counted once the last is in rather than as it arrives.
+        if (_isSynchronising && !IsLoading)
+        {
+            UpdateStatistics();
+        }
+        else if (!_isSynchronising)
+        {
+            ScheduleStatistics();
+        }
 
-        if (_isSynchronising)
+        // Every change — a view-only one too — marks the blocks it touched, so the next Capture re-Captures
+        // exactly those and reuses the rest (INV-094).
+        MarkCaptureChanges(e);
+
+        // Nothing is Captured while a Large Document is still loading: the Markdown is its whole source,
+        // and the part shown must never replace it (INV-095).
+        if (_isSynchronising || IsLoading)
         {
             return;
         }
@@ -388,7 +380,7 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         _isSynchronising = true;
         try
         {
-            _lastCaptured = _capturer.Capture(BuildLogicalBlocks());
+            _lastCaptured = _incrementalCapture.Capture(BuildLogicalBlocks());
             SetCurrentValue(MarkdownProperty, _lastCaptured);
         }
         finally
@@ -412,6 +404,36 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         {
             RecomputeMatches();
         }
+    }
+
+    // The blocks an edit changed: those its reported changes touch, plus the blocks the caret and the
+    // selection sit in — a formatting change made through the selection is not always reported as a
+    // change at all, but it is always made where the selection is (INV-094).
+    private void MarkCaptureChanges(TextChangedEventArgs e)
+    {
+        if (Document is not { } document)
+        {
+            return;
+        }
+
+        var changed = new List<Block>(ChangedBlocks.Of(document, e.Changes));
+        var first = ChangedBlocks.TopLevelBlockAt(document, Selection.Start, LogicalDirection.Forward);
+        var last = ChangedBlocks.TopLevelBlockAt(document, Selection.End, LogicalDirection.Backward) ?? first;
+        for (var block = first ?? last; block is not null; block = block.NextBlock)
+        {
+            changed.Add(block);
+            if (block == last)
+            {
+                break;
+            }
+        }
+
+        if (ChangedBlocks.TopLevelBlockAt(document, CaretPosition, LogicalDirection.Forward) is { } caretBlock)
+        {
+            changed.Add(caretBlock);
+        }
+
+        _incrementalCapture.MarkChanged(changed);
     }
 
     private void MutateVisualDocument(Action mutate)

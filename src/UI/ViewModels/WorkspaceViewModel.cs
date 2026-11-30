@@ -130,6 +130,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject
         {
             if (Set(ref _activeSession, value))
             {
+                FollowSourceSpellCheck();
                 Raise(nameof(HasOpenSessions));
                 Raise(nameof(IsWorkspaceEmpty));
 

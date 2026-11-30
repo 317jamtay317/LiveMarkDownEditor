@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -6,22 +5,20 @@ namespace Infrastructure.Storage;
 
 /// <summary>
 /// Asks Git which paths beneath a Folder Workspace's root it ignores, so the Folder Tree can dim them
-/// (INV-084). It does exactly what VS Code's Git extension does: it runs
-/// <c>git check-ignore -v -z --stdin</c> in the root, and drops a path whose matching pattern is a
-/// <c>!</c> negation, which re-includes it rather than ignoring it. Git itself leaves out a file it
-/// tracks, and reports everything inside an ignored folder. A root outside any repository, a machine
-/// without Git, and a Git that fails or takes too long each answer that nothing is ignored.
+/// (INV-084). It does exactly what VS Code's Git extension does: it runs <c>git check-ignore</c> in the
+/// root, and drops a path whose matching pattern is a <c>!</c> negation, which re-includes it rather than
+/// ignoring it. Git itself leaves out a file it tracks, and reports everything inside an ignored folder. A
+/// root outside any repository, a machine without Git, and a Git that fails or takes too long each answer
+/// that nothing is ignored.
 /// </summary>
 /// <param name="gitExecutable">The Git to run: <c>git</c> on the <c>PATH</c> unless a test says otherwise.</param>
 public sealed class GitIgnoreChecker(string gitExecutable = "git")
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
-
     private static readonly IReadOnlySet<string> Nothing = new HashSet<string>();
 
     /// <summary>
     /// The paths among <paramref name="relativePaths"/> that the Git repository holding
-    /// <paramref name="rootPath"/> ignores (INV-084).
+    /// <paramref name="rootPath"/> ignores (INV-084) — a one-off question, on a session of its own.
     /// </summary>
     /// <param name="rootPath">The absolute path of the Folder Workspace's root.</param>
     /// <param name="relativePaths">Root-relative, <c>/</c>-separated paths of folders and files to ask about.</param>
@@ -41,48 +38,24 @@ public sealed class GitIgnoreChecker(string gitExecutable = "git")
             return Nothing;
         }
 
-        try
-        {
-            return await CheckAsync(rootPath, paths, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException
-                                              or OperationCanceledException)
-        {
-            // No Git to run, a root Git cannot start in, a pipe Git closed early, or a Git that was too
-            // slow: nothing is ignored, and the Folder Tree is still built.
-            return Nothing;
-        }
+        await using var session = await StartSessionAsync(rootPath, cancellationToken).ConfigureAwait(false);
+        return await session.IgnoredAsync(paths, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlySet<string>> CheckAsync(string rootPath, List<string> paths, CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts a <see cref="GitIgnoreSession"/> in <paramref name="rootPath"/>: one running Git that
+    /// answers question after question, so a level-by-level read of the Folder Listing starts Git once
+    /// (INV-091). It never fails: without Git, or outside a repository, the session answers nothing.
+    /// </summary>
+    /// <param name="rootPath">The absolute path of the Folder Workspace's root.</param>
+    /// <param name="cancellationToken">Reserved for a start that waits; starting does not block today.</param>
+    /// <returns>The session, to be disposed when the read is done.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="rootPath"/> is null or blank.</exception>
+    public Task<GitIgnoreSession> StartSessionAsync(string rootPath, CancellationToken cancellationToken = default)
     {
-        using var git = Process.Start(StartInfo(rootPath))
-                        ?? throw new InvalidOperationException("Git did not start.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(Timeout);
-
-        try
-        {
-            // Read while writing: a long answer fills the pipe, and Git stops until it is drained.
-            var output = git.StandardOutput.ReadToEndAsync(timeout.Token);
-            var error = git.StandardError.ReadToEndAsync(timeout.Token);
-
-            await git.StandardInput.WriteAsync(string.Join('\0', paths).AsMemory(), timeout.Token).ConfigureAwait(false);
-            git.StandardInput.Close();
-
-            await git.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            await error.ConfigureAwait(false);
-
-            // 0: something is ignored. 1: nothing is. Anything else (128: not a repository) says nothing.
-            return git.ExitCode == 0 ? Parse(await output.ConfigureAwait(false)) : Nothing;
-        }
-        finally
-        {
-            if (!git.HasExited)
-            {
-                git.Kill(entireProcessTree: true);
-            }
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(GitIgnoreSession.Start(StartInfo(rootPath)));
     }
 
     private ProcessStartInfo StartInfo(string rootPath)
@@ -92,38 +65,22 @@ public sealed class GitIgnoreChecker(string gitExecutable = "git")
             WorkingDirectory = rootPath,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            RedirectStandardError = false,
             UseShellExecute = false,
             CreateNoWindow = true,
             StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
         };
 
         // Asking never takes Git's optional locks, so it cannot get in the way of the user's own Git.
         start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
-        foreach (var argument in (string[])["check-ignore", "-v", "-z", "--stdin"])
+
+        // -n answers every path, ignored or not, so each question reads back exactly one answer per path.
+        foreach (var argument in (string[])["check-ignore", "-v", "-n", "-z", "--stdin"])
         {
             start.ArgumentList.Add(argument);
         }
 
         return start;
-    }
-
-    // With -v -z, each answer is four NUL-terminated fields: source, line number, pattern, and path.
-    private static HashSet<string> Parse(string output)
-    {
-        var fields = output.Split('\0');
-        var ignored = new HashSet<string>(StringComparer.Ordinal);
-        for (var index = 0; index + 3 < fields.Length; index += 4)
-        {
-            var pattern = fields[index + 2];
-            if (pattern.Length > 0 && !pattern.StartsWith('!'))
-            {
-                ignored.Add(fields[index + 3]);
-            }
-        }
-
-        return ignored;
     }
 }

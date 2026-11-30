@@ -81,7 +81,8 @@ public sealed partial class FolderWorkspace
             }
         }
 
-        return new FolderWorkspace(rootPath, DisplayName(rootPath), root.ToEntries(listing.Ignored, isIgnored: false));
+        return new FolderWorkspace(
+            rootPath, DisplayName(rootPath), root.ToEntries(listing.Ignored, listing.Unread, isIgnored: false));
     }
 
     // Each path split into its segments, skipping a blank path and anything inside an Excluded Folder.
@@ -153,6 +154,39 @@ public sealed partial class FolderWorkspace
 
         return entries.FirstOrDefault(entry =>
             entry.Kind == FolderEntryKind.File && HasName(entry, segments[^1]));
+    }
+
+    /// <summary>
+    /// The Unread Folder on the way down the Folder Tree to <paramref name="absolutePath"/> — the
+    /// shallowest Folder above it whose contents have not been read — so following the Active Session
+    /// can read its way to a Watched File inside build output (INV-091, INV-083).
+    /// </summary>
+    /// <param name="absolutePath">The absolute path of a Watched File, or <see langword="null"/>.</param>
+    /// <returns>
+    /// The Unread Folder above that path, or <see langword="null"/> when the path is outside the root, no
+    /// Unread Folder lies above it, or it is absent altogether.
+    /// </returns>
+    public FolderEntry? UnreadFolderToward(string? absolutePath)
+    {
+        if (RelativeSegmentsOf(absolutePath) is not { Length: > 1 } segments)
+        {
+            return null;
+        }
+
+        var entries = Entries;
+        for (var depth = 0; depth < segments.Length - 1; depth++)
+        {
+            var folder = entries.FirstOrDefault(entry =>
+                entry.Kind == FolderEntryKind.Folder && HasName(entry, segments[depth]));
+            if (folder is null || folder.IsUnread)
+            {
+                return folder;
+            }
+
+            entries = folder.Children;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -332,8 +366,9 @@ public sealed partial class FolderWorkspace
 
         public void AddFile(string name) => _files[name] = Join(RelativePath, name);
 
-        // An entry is Ignored when it is listed as ignored or sits beneath a Folder that is (INV-084).
-        public IReadOnlyList<FolderEntry> ToEntries(IReadOnlySet<string> ignored, bool isIgnored)
+        // An entry is Ignored when it is listed as ignored or sits beneath a Folder that is (INV-084); a
+        // Folder is Unread when the listing names it so (INV-091).
+        public IReadOnlyList<FolderEntry> ToEntries(IReadOnlySet<string> ignored, IReadOnlySet<string> unread, bool isIgnored)
         {
             var entries = new List<FolderEntry>(_folders.Count + _files.Count);
 
@@ -341,9 +376,10 @@ public sealed partial class FolderWorkspace
             {
                 var folderIgnored = isIgnored || ignored.Contains(folder.RelativePath);
                 entries.Add(new FolderEntry(
-                    FolderEntryKind.Folder, name, folder.RelativePath, folder.ToEntries(ignored, folderIgnored))
+                    FolderEntryKind.Folder, name, folder.RelativePath, folder.ToEntries(ignored, unread, folderIgnored))
                 {
                     IsIgnored = folderIgnored,
+                    IsUnread = unread.Contains(folder.RelativePath),
                 });
             }
 
