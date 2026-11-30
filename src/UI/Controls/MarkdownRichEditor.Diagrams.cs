@@ -114,21 +114,21 @@ public sealed partial class MarkdownRichEditor
     public void InsertOrReplaceDiagramAtCaret(string mermaidSource)
     {
         DiagramBlockEditing.InsertOrReplaceDiagramAtCaret(this, mermaidSource);
-        _diagramRenderer.RenderAll(Document, DiagramImageRenderer, IsDarkTheme);
+        RenderDiagrams();
     }
 
     private static void OnDiagramImageRendererChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         // The renderer usually binds after the first projection; render the diagrams already shown.
         var editor = (MarkdownRichEditor)d;
-        editor._diagramRenderer.RenderAll(editor.Document, e.NewValue as IMermaidImageRenderer, editor.IsDarkTheme);
+        editor.RenderDiagrams();
     }
 
     private static void OnIsDarkThemeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         // A theme flip re-renders each diagram in the new palette (served from cache after the first time).
         var editor = (MarkdownRichEditor)d;
-        editor._diagramRenderer.RenderAll(editor.Document, editor.DiagramImageRenderer, editor.IsDarkTheme);
+        editor.RenderDiagrams();
     }
 
     // Updates the Diagram Preview seam — the Mermaid Diagram the caret is within, or null when the

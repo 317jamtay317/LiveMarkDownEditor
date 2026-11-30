@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Threading;
 using UI.Diagnostics;
 using UI.Scrolling;
 using UI.Wysiwyg;
@@ -39,6 +40,10 @@ public sealed class CodeShadingAdorner : Adorner
     // Counts the layout resolutions of the render in progress, for ScrollProfiler.
     private int _layoutQueries;
 
+    private static readonly TimeSpan RescanDelay = TimeSpan.FromMilliseconds(200);
+
+    private DispatcherTimer? _rescan;
+
     /// <summary>Creates the adorner over <paramref name="editor"/>, re-scanning on edits and repainting on scroll or resize.</summary>
     /// <param name="editor">The editor whose Code Regions are shaded.</param>
     public CodeShadingAdorner(RichTextBox editor)
@@ -54,7 +59,26 @@ public sealed class CodeShadingAdorner : Adorner
         Rescan();
     }
 
-    private void OnDocumentChanged(object? sender, EventArgs e) => Rescan();
+    // Scanning walks the whole document, which a long one cannot afford on every key; the Code Regions
+    // hold live positions that follow an edit, so the rescan waits until the typing pauses.
+    private void OnDocumentChanged(object? sender, EventArgs e)
+    {
+        _rescan ??= CreateRescanTimer();
+        _rescan.Stop();
+        _rescan.Start();
+        InvalidateVisual();
+    }
+
+    private DispatcherTimer CreateRescanTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = RescanDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Rescan();
+        };
+        return timer;
+    }
 
     private void OnRepaintNeeded(object? sender, EventArgs e) => InvalidateVisual();
 

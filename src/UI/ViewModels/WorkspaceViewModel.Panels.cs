@@ -244,6 +244,7 @@ public sealed partial class WorkspaceViewModel
     private void RaisePanelChrome()
     {
         Raise(nameof(IsSourcePanelVisible));
+        Raise(nameof(IsSourceSpellCheckEnabled));
         Raise(nameof(IsPreviewPanelVisible));
         Raise(nameof(IsEditorPaneVisible));
         Raise(nameof(IsEditorPaneOpen));

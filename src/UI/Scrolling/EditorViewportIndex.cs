@@ -62,7 +62,7 @@ internal sealed class EditorViewportIndex
             _starts = starts;
             _furthestEnds = furthestEnds;
         }
-        catch (InvalidOperationException)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
             // Positions left over from a document that has just been replaced. Index nothing rather than
             // half of something; whatever rescan is already pending rebuilds against the new document.
@@ -88,15 +88,29 @@ internal sealed class EditorViewportIndex
     /// </param>
     /// <param name="layoutQueries">Incremented by the measured operations performed, for the profiler.</param>
     /// <returns>The slice to draw, which may be empty.</returns>
-    public ViewportSlice Slice(Control editor, int expectedCount, ref int layoutQueries)
+    public ViewportSlice Slice(Control editor, int expectedCount, ref int layoutQueries) =>
+        Slice(editor, new DrawnBand(0, editor.ActualHeight), expectedCount, ref layoutQueries);
+
+    /// <summary>
+    /// The run of members a band of <paramref name="editor"/> reaches — its Drawn Band, where an outer view
+    /// scrolls it (INV-074).
+    /// </summary>
+    /// <param name="editor">The editing surface the band is measured on.</param>
+    /// <param name="band">The band to slice for, in the editor's own coordinates.</param>
+    /// <param name="expectedCount">
+    /// How many members the caller holds. A mismatch means the index is stale against the set it
+    /// describes, which yields an empty slice rather than an index out of range.
+    /// </param>
+    /// <param name="layoutQueries">Incremented by the measured operations performed, for the profiler.</param>
+    /// <returns>The slice to draw, which may be empty.</returns>
+    public ViewportSlice Slice(Control editor, DrawnBand band, int expectedCount, ref int layoutQueries)
     {
         if (expectedCount == 0 || _starts.Length != expectedCount)
         {
             return ViewportSlice.Empty;
         }
 
-        var viewportHeight = editor.ActualHeight;
-        if (viewportHeight <= 0)
+        if (band.IsEmpty)
         {
             return ViewportSlice.Empty;
         }
@@ -104,8 +118,8 @@ internal sealed class EditorViewportIndex
         try
         {
             layoutQueries += 2;
-            var top = PositionAt(editor, 0d);
-            var bottom = PositionAt(editor, viewportHeight);
+            var top = PositionAt(editor, band.Top);
+            var bottom = PositionAt(editor, band.Bottom);
             if (top is null || bottom is null)
             {
                 // Nothing laid out to hit-test yet. Draw the lot rather than nothing, and let the next

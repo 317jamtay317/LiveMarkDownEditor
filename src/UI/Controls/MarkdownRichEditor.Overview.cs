@@ -1,4 +1,5 @@
 using System.Windows.Documents;
+using System.Windows.Threading;
 using Domain;
 
 namespace UI.Controls;
@@ -52,6 +53,41 @@ public sealed partial class MarkdownRichEditor
     /// </summary>
     public DocumentStatus Status { get; } = new();
 
+    // Counting reads the whole document's text, which a long document cannot afford on every key, so an
+    // edit recounts once the typing pauses; a fresh projection counts at once (INV-039, INV-094).
+    private static readonly TimeSpan StatisticsDelay = TimeSpan.FromMilliseconds(300);
+
+    private DispatcherTimer? _statisticsTimer;
+
+    /// <summary>Recounts a pending Status Bar update now rather than when the typing pauses — for tests.</summary>
+    internal void FlushPendingStatistics()
+    {
+        if (_statisticsTimer is { IsEnabled: true })
+        {
+            _statisticsTimer.Stop();
+            UpdateStatistics();
+        }
+    }
+
+    // Recounts once the edits stop arriving: every edit restarts the wait.
+    private void ScheduleStatistics()
+    {
+        _statisticsTimer ??= CreateStatisticsTimer();
+        _statisticsTimer.Stop();
+        _statisticsTimer.Start();
+    }
+
+    private DispatcherTimer CreateStatisticsTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = StatisticsDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            UpdateStatistics();
+        };
+        return timer;
+    }
+
     // Recomputes the word / character counts and reading time from the visible document text.
     private void UpdateStatistics()
     {
@@ -59,6 +95,31 @@ public sealed partial class MarkdownRichEditor
         Status.WordCount = statistics.WordCount;
         Status.CharacterCount = statistics.CharacterCount;
         Status.ReadingTime = statistics.ReadingTime;
+    }
+
+    // Finding the caret's line counts every rendered line above it, which deep in a long document is
+    // tens of milliseconds — too much for every caret move — so the Status Bar catches up once the caret
+    // settles (INV-039).
+    private static readonly TimeSpan CaretStatusDelay = TimeSpan.FromMilliseconds(120);
+
+    private DispatcherTimer? _caretStatusTimer;
+
+    private void ScheduleCaretStatus()
+    {
+        _caretStatusTimer ??= CreateCaretStatusTimer();
+        _caretStatusTimer.Stop();
+        _caretStatusTimer.Start();
+    }
+
+    private DispatcherTimer CreateCaretStatusTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = CaretStatusDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            UpdateCaretStatus();
+        };
+        return timer;
     }
 
     // Updates the caret's line and column and the Current Section shown in the Status Bar.

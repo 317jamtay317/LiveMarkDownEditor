@@ -90,6 +90,36 @@ public sealed class MarkdownRichEditorImageTests : IDisposable
     }
 
     [Fact]
+    public void BaseDirectory_ChangedOnADocumentWithNoImage_KeepsTheVisualDocument_INV031()
+    {
+        StaThread.Run(() =>
+        {
+            // Switching to a Tab sets its Markdown and then its Base Directory; a document no folder can
+            // change must not be Projected a second time for it.
+            var editor = new MarkdownRichEditor { Markdown = "# Notes\n\nNo pictures here." };
+            var shown = editor.Document;
+
+            editor.BaseDirectory = _directory;
+
+            editor.Document.ShouldBeSameAs(shown);
+        });
+    }
+
+    [Fact]
+    public void BaseDirectory_ChangedOnADocumentWithAnImage_ProjectsItAgain_INV031()
+    {
+        StaThread.Run(() =>
+        {
+            var editor = new MarkdownRichEditor { Markdown = "![chart](chart.png)" };
+            var shown = editor.Document;
+
+            editor.BaseDirectory = _directory;
+
+            editor.Document.ShouldNotBeSameAs(shown);
+        });
+    }
+
+    [Fact]
     public void Image_WithARelativeImageSource_AndNoBaseDirectory_FallsBackToAltText_INV031()
     {
         StaThread.Run(() =>

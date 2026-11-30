@@ -36,4 +36,23 @@ public sealed class MarkdownRichEditorStatusTests
             editor.Status.WordCount.ShouldBe(5);
         });
     }
+
+    [Fact]
+    public void Status_AfterTyping_IsRecountedOnceTheTypingSettles_INV094()
+    {
+        StaThread.Run(() =>
+        {
+            var editor = new MarkdownRichEditor { Markdown = "one two" };
+
+            editor.Document.ContentEnd.GetInsertionPosition(System.Windows.Documents.LogicalDirection.Backward)
+                .InsertTextInRun(" three");
+
+            // Counting the whole document on every key is what made typing lag; it waits for a pause.
+            editor.Status.WordCount.ShouldBe(2);
+
+            editor.FlushPendingStatistics();
+
+            editor.Status.WordCount.ShouldBe(3);
+        });
+    }
 }

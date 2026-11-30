@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using UI.Diagnostics;
+using UI.Scrolling;
 
 namespace UI.Controls;
 
@@ -27,6 +28,10 @@ public sealed class EditorGutter : Canvas
 {
     // Chevron pointing down when the Section is Unfolded, right when it is Folded (the fold convention
     // used by Visual Studio and VS Code).
+    // The canvas that scrolls the editor in Page View, and the band of the editor last numbered (INV-074).
+    private ScrollViewer? _canvas;
+    private DrawnBand _drawn;
+
     private const string ExpandedGlyph = "▾";
     private const string CollapsedGlyph = "▸";
 
@@ -181,21 +186,60 @@ public sealed class EditorGutter : Canvas
             return;
         }
 
-        var viewportHeight = editor.ActualHeight;
-        if (viewportHeight <= 0)
+        if (editor.ActualHeight <= 0)
         {
             return;
         }
 
-        BuildLineNumbers(editor, viewportHeight);
-        BuildFoldToggles(editor, viewportHeight);
+        // In Page View the editor is laid out at the full height of its document and the canvas around
+        // it scrolls, so the editor's own bounds are the whole document. Only the Drawn Band — the
+        // Viewport and one Viewport above and below — is numbered, and it is numbered again only once the
+        // canvas scrolls the Viewport out of it (INV-074).
+        WatchCanvas(editor);
+        _drawn = DrawnBand.VisibleOf(editor, _canvas).ToDraw(editor.ActualHeight);
+        if (_drawn.IsEmpty)
+        {
+            return;
+        }
+
+        BuildLineNumbers(editor, _drawn);
+        BuildFoldToggles(editor, _drawn);
+    }
+
+    // Listens to the canvas around the editor, which Page View scrolls instead of the editor itself.
+    private void WatchCanvas(MarkdownRichEditor editor)
+    {
+        var canvas = DrawnBand.CanvasOf(editor);
+        if (ReferenceEquals(canvas, _canvas))
+        {
+            return;
+        }
+
+        if (_canvas is not null)
+        {
+            _canvas.ScrollChanged -= OnCanvasScrolled;
+        }
+
+        _canvas = canvas;
+        if (_canvas is not null)
+        {
+            _canvas.ScrollChanged += OnCanvasScrolled;
+        }
+    }
+
+    private void OnCanvasScrolled(object? sender, ScrollChangedEventArgs e)
+    {
+        if (Editor is { } editor && !_drawn.Covers(DrawnBand.VisibleOf(editor, _canvas)))
+        {
+            ScheduleRefresh();
+        }
     }
 
     // One Line Number per visible line of the Visual Document, counting each soft-wrapped
     // continuation as its own line the way a code editor does. The walk follows the editor's rendered
     // lines via GetLineStartPosition; the blocks of a Folded Section are absent from the document, so
     // the numbering naturally reflects only what is currently visible.
-    private void BuildLineNumbers(MarkdownRichEditor editor, double viewportHeight)
+    private void BuildLineNumbers(MarkdownRichEditor editor, DrawnBand band)
     {
         var stopwatch = ScrollProfiler.Start();
         var walked = 0;
@@ -204,7 +248,7 @@ public sealed class EditorGutter : Canvas
 
         // Start at the Viewport rather than at the start of the document, so scrolling to the end of a
         // long document costs no more than scrolling to the beginning (INV-074).
-        var first = FirstVisibleLine(editor, ref layoutQueries);
+        var first = FirstVisibleLine(editor, band.Top, ref layoutQueries);
         if (first is null)
         {
             ScrollProfiler.Record(stopwatch, "EditorGutter.BuildLineNumbers", 0, 0, layoutQueries);
@@ -221,13 +265,13 @@ public sealed class EditorGutter : Canvas
             var rect = line.GetCharacterRect(LogicalDirection.Forward);
             if (rect != Rect.Empty)
             {
-                // Lines below the viewport are all lower still — stop walking.
-                if (rect.Top > viewportHeight)
+                // Lines below the band are all lower still — stop walking.
+                if (rect.Top > band.Bottom)
                 {
                     break;
                 }
 
-                if (rect.Bottom >= 0)
+                if (rect.Bottom >= band.Top)
                 {
                     AddLineNumber(number, rect, fontSize, editor.FontFamily);
                     drawn++;
@@ -248,10 +292,10 @@ public sealed class EditorGutter : Canvas
 
     // The first rendered line the Viewport shows, together with its Line Number. One hit-test finds the
     // line; the ordinal comes from the remembered anchor, which a scroll leaves only a few lines away.
-    private (TextPointer Line, int Number)? FirstVisibleLine(MarkdownRichEditor editor, ref int layoutQueries)
+    private (TextPointer Line, int Number)? FirstVisibleLine(MarkdownRichEditor editor, double top, ref int layoutQueries)
     {
         layoutQueries++;
-        var line = editor.GetPositionFromPoint(new Point(0, 0), snapToText: true)?.GetLineStartPosition(0);
+        var line = editor.GetPositionFromPoint(new Point(0, top), snapToText: true)?.GetLineStartPosition(0);
         if (line is null)
         {
             return null;
@@ -337,7 +381,7 @@ public sealed class EditorGutter : Canvas
         Children.Add(label);
     }
 
-    private void BuildFoldToggles(MarkdownRichEditor editor, double viewportHeight)
+    private void BuildFoldToggles(MarkdownRichEditor editor, DrawnBand band)
     {
         var stopwatch = ScrollProfiler.Start();
         var walked = 0;
@@ -347,7 +391,7 @@ public sealed class EditorGutter : Canvas
         // Begin at the Block the Viewport opens on rather than at the first Block of the document: a
         // Fold Toggle above the Viewport is not drawn, so probing for one is pure waste (INV-074).
         rects++;
-        var start = TopLevelBlockAt(editor, editor.GetPositionFromPoint(new Point(0, 0), snapToText: true))
+        var start = TopLevelBlockAt(editor, editor.GetPositionFromPoint(new Point(0, band.Top), snapToText: true))
             ?? editor.Document.Blocks.FirstBlock;
 
         for (var block = start; block is not null; block = block.NextBlock)
@@ -360,14 +404,14 @@ public sealed class EditorGutter : Canvas
 
             rects++;
             var rect = block.ContentStart.GetCharacterRect(LogicalDirection.Forward);
-            if (rect == Rect.Empty || rect.Bottom < 0)
+            if (rect == Rect.Empty || rect.Bottom < band.Top)
             {
                 continue;
             }
 
             // Blocks are in document order, so once one falls below the viewport every later one does
             // too — stop walking rather than probe the rest of the document each scroll.
-            if (rect.Top > viewportHeight)
+            if (rect.Top > band.Bottom)
             {
                 break;
             }

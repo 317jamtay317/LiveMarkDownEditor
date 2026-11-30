@@ -13,8 +13,20 @@ public sealed record MarkdownSource
     /// <summary>The empty Markdown Document — an empty string, not <see langword="null"/>.</summary>
     public static MarkdownSource Empty { get; } = new(string.Empty);
 
+    /// <summary>
+    /// The length of source text, in characters, at which a Markdown Document is a Large Document —
+    /// 64 KB, about thirty printed pages (INV-095).
+    /// </summary>
+    public const int LargeDocumentLength = 64 * 1024;
+
     /// <summary>The Markdown source text. Never <see langword="null"/>.</summary>
     public string Text { get; }
+
+    /// <summary>
+    /// Whether this is a Large Document: source text of <see cref="LargeDocumentLength"/> characters or
+    /// more, which is opened by Progressive Projection (INV-095).
+    /// </summary>
+    public bool IsLargeDocument => Text.Length >= LargeDocumentLength;
 
     /// <summary>Creates a <see cref="MarkdownSource"/> from the given Markdown text.</summary>
     /// <param name="text">The Markdown source text; the empty string for an empty document.</param>
