@@ -1,4 +1,5 @@
 using System.Windows.Documents;
+using System.Windows.Input;
 using Shouldly;
 using UI.Controls;
 using UI.Tests.Wysiwyg;
@@ -16,6 +17,35 @@ public sealed class MarkdownRichEditorTaskMarkerTests
 {
     private const string Unchecked = "☐ ";
     private const string Checked = "☑ ";
+
+    [Theory]
+    [InlineData("- [ ] todo", Unchecked)]
+    [InlineData("- [x] done", Checked)]
+    public void PointerCursorAt_ATaskMarker_IsTheHand_INV024(string markdown, string glyph)
+    {
+        StaThread.Run(() =>
+        {
+            var editor = new MarkdownRichEditor { Markdown = markdown };
+            VisualDocumentText.PlaceCaretIn(editor, glyph);
+
+            // The hand says what a click there does: it toggles the checkbox.
+            editor.PointerCursorAt(editor.CaretPosition).ShouldBe(Cursors.Hand);
+        });
+    }
+
+    [Fact]
+    public void PointerCursorAt_TheListItemsText_IsLeftToTheEditor_INV024()
+    {
+        StaThread.Run(() =>
+        {
+            var editor = new MarkdownRichEditor { Markdown = "- [ ] todo" };
+            VisualDocumentText.PlaceCaretIn(editor, "todo");
+
+            // A click on the text places the caret, so the pointer stays the editor's own I-beam.
+            editor.PointerCursorAt(editor.CaretPosition).ShouldBeNull();
+            editor.PointerCursorAt(null).ShouldBeNull();
+        });
+    }
 
     [Fact]
     public void ToggleTaskMarker_OnAnUncheckedMarker_ChecksIt_INV024()

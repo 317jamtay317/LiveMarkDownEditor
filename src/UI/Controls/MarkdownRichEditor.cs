@@ -106,6 +106,11 @@ public sealed partial class MarkdownRichEditor : RichTextBox
         // Ctrl+Clicking a Link follows it: a web URL to the browser, a relative .md into a new Tab.
         AddHandler(Hyperlink.RequestNavigateEvent, new RequestNavigateEventHandler(OnRequestNavigate));
 
+        // The pointer turns to a hand over a Task Marker's checkbox (INV-024). The editor's own text
+        // handling answers every cursor query with the I-beam and marks it handled first, so this
+        // listens to handled queries too and has the last word.
+        AddHandler(Mouse.QueryCursorEvent, new QueryCursorEventHandler(OnQueryPointerCursor), handledEventsToo: true);
+
         // Smart Paste: a URL over a selection becomes a Link, a clipboard image is written beside the
         // Watched File and inserted as an Image, and HTML converts to Markdown (INV-041).
         DataObject.AddPastingHandler(this, OnPasting);
@@ -352,12 +357,12 @@ public sealed partial class MarkdownRichEditor : RichTextBox
     protected override void OnTextChanged(TextChangedEventArgs e)
     {
         base.OnTextChanged(e);
+        DiscardFindSnapshot();
 
         // The Status Bar counts follow the visible document, whether the change was a user edit or a
         // fresh projection (which returns below before Capturing). A projection is counted at once; an
         // edit is counted once the typing pauses, since counting reads the whole document (INV-094).
         // While a Large Document loads, each piece is counted once the last is in rather than as it arrives.
-        DiscardFindSnapshot();
         if (_isSynchronising && !IsLoading)
         {
             UpdateStatistics();
