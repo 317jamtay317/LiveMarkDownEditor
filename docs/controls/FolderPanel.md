@@ -175,6 +175,13 @@ through its `ActivateCommand`:
     entry and opening a new File are the Folder Workspace's job
     (`FolderWorkspaceViewModel.NewFileCommand` and `NewFolderCommand`).
 
+- **Unread Folders (INV-091).** Opening a folder does not descend into what Git ignores, so an ignored
+  `bin` or `node_modules` arrives as an Unread Folder with no children yet. Its row holds one placeholder
+  row (`FolderPanelRow.IsPlaceholder`, shown as a muted *Loading…*), because WPF lets a row be Expanded
+  from the keyboard or by UI Automation only when it has items. Expanding it raises `ReadFolderCommand` (the panel listens for
+  `TreeViewItem.Expanded` from any row). The Folder Workspace reads the folder and rebuilds the tree, and
+  the row, kept Expanded across the rebuild (INV-044), fills in.
+
 ## Properties
 
 | Property | Type | Description |
@@ -186,6 +193,7 @@ through its `ActivateCommand`:
 | `NewFolderCommand` | `ICommand?` | Run when an Entry Name is committed for New Folder, with a `NewEntryRequest` naming the Selected Folder Entry New Folder began with and the Entry Name as typed. Never run for Escape or a blank name (INV-085). |
 | `NewFileRequest` | `object?` | A request from New Document to start New File (INV-087). Bound two ways by default: the panel takes each new request, hands the property back as `null`, and opens New File's name editor. |
 | `IsFileSelected` | `bool` (read-only) | Whether the Selected Folder Entry is a File, so the context menu offers Rename file and Delete file (INV-081, INV-082). |
+| `ReadFolderCommand` | `ICommand?` | Run when the user Expands an Unread Folder's row — an Ignored Folder whose contents have not been read — with that Folder's `FolderEntry` as its parameter, so the Folder Workspace reads it (INV-091). Never run for a Folder that has been read. |
 | `RenameCommand` | `ICommand?` | Run when a New Name is committed for Rename File (Enter, or focus leaving the name editor), with a `RenameFileRequest` naming the File and the New Name as typed. Never run for a Folder, for Escape, or for an unchanged name (INV-082). |
 | `SelectedEntry` | `FolderEntry?` | The highlighted row, republished for the Workspace, which binds it `TwoWay`. Set from outside it is the File to Follow: the panel reveals and highlights that File's row, or highlights none when `null` (INV-083). |
 
@@ -203,6 +211,7 @@ through its `ActivateCommand`:
 <controls:FolderPanel x:Name="FolderTree"
                       Workspace="{Binding Folder.Folder}"
                       ActivateCommand="{Binding Folder.ActivateEntryCommand}"
+                      ReadFolderCommand="{Binding Folder.ReadFolderCommand}"
                       DeleteCommand="{Binding Folder.DeleteEntryCommand}"
                       RenameCommand="{Binding Folder.RenameEntryCommand}"
                       NewFileCommand="{Binding Folder.NewFileCommand}"

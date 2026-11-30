@@ -883,6 +883,8 @@ and tested.
   - **Excluded Folders never appear.** A folder named `.git`, `.svn`, `.hg`, or `.jj` (compared
     case-insensitively) — the version-control stores VS Code's `files.exclude` hides by default — is
     omitted at any depth, together with every folder and file beneath it.
+  - **An Unread Folder appears without its contents.** A Folder the listing names as an Unread Folder
+    (INV-091) appears in its place like any other, and its contents appear once they are read.
   - **Deterministic ordering.** Within every folder, and at the root, the child **Folder**s precede
     the **File**s, and each group is ordered case-insensitively by name. Shuffling the input paths
     yields an identical Folder Tree.
@@ -1011,7 +1013,7 @@ and tested.
 ### INV-047 — A Mermaid Diagram renders as a picture in the Visual Document
 - **Statement:** A Mermaid Diagram is shown in the Visual Document as its rendered picture, and
   rendering it never changes the Markdown Document — the counterpart of Code Shading (INV-017), reached
-  for a whole diagram. Seven rules bound it:
+  for a whole diagram. Eight rules bound it:
   - **Identified by language alone.** A fenced Code Block whose info string is `mermaid` (compared
     case-insensitively) is a Mermaid Diagram; any other Code Block is not. Identifying it and reading
     its source is a pure function of the Visual Document.
@@ -1038,6 +1040,12 @@ and tested.
     diagram would fall back to its source text on every machine but a developer's. The rendered assets
     (the host page and the Mermaid library) are read from beside the executable, but nothing is
     *written* there.
+  - **Rendered as it nears the Viewport.** A diagram is rendered once it is on screen or within one
+    Viewport of it, and a diagram further away keeps its source-text fallback until scrolling brings it
+    that near; a picture already rendered in the active theme is shown wherever the diagram is. So
+    opening a document with many diagrams renders the few the user can see, not every one, and the
+    pictures that arrive while the user reads are the ones they are about to reach. A diagram whose place
+    cannot be measured yet — the editor not laid out — is rendered rather than left waiting.
   The **Diagram Preview** in the Preview Panel shows the *selected* Mermaid Diagram larger; showing it
   is equally view-only (INV-048).
 - **Enforced by:** The pure `MarkdownToFlowDocumentProjector`, which projects a `mermaid` fenced block
@@ -1054,7 +1062,9 @@ and tested.
 - **Tested by:** `MermaidDiagramTests.*_INV047` (a `mermaid` block projects to a diagram block whose
   source is read back; the language match is case-insensitive; another Code Block does not),
   `MarkdownRichEditorMermaidTests.*_INV047` (a Mermaid Diagram Round-Trips as its fenced block, and
-  rendering never changes the Captured Markdown) and `MarkdownRichEditorDiagramRenderTests` (a diagram
+  rendering never changes the Captured Markdown), `MermaidRenderCoordinatorTests.*_INV047` (a diagram
+  far from the Viewport waits, nearing it renders it once, a cached picture fills at once) and
+  `MarkdownRichEditorDiagramRenderTests` (a diagram
   renders in the current theme, re-renders when the theme changes, and is not re-rendered in a theme it
   has already been rendered in) and `MermaidBrowserHostTests.*_INV047` (the browser profile resolves
   under the local application data and never inside the installation directory, while the Mermaid
@@ -1377,8 +1387,11 @@ and tested.
   filler that carries the Sheet down to the end of its last Page — each parameterized by the page
   height the Page Setup's orientation yields (INV-061); `PageView`, the behaviour that puts the editing
   surface into Page View — fixing the Visual Document's width to the Sheet at the Page Setup's oriented
-  width and Print Margins, snapping the Sheet to whole Pages whenever its content's height changes,
-  floating it on the outer scrolling canvas, and keeping the caret in view by driving that canvas — and
+  width and Print Margins, sizing the Sheet's drawing to whole Pages whenever its content's height
+  changes,
+  floating it on the outer scrolling canvas with the editing surface covering only the Sheet Window
+  (INV-096) and the whole-Page filler drawn with the Sheet, so growing the Sheet never re-lays out the
+  Visual Document — and keeping the caret in view by driving that canvas — and
   restores the plain full-pane surface when turned off; `DocumentSheetBackdrop`, which draws the Sheet's
   paper and its Page Breaks behind the (then-transparent) editing surface, so a break passes under the
   text; and `WorkspaceViewModel.IsPageViewEnabled`, the presentation flag it binds to (on by default).
@@ -1990,7 +2003,7 @@ and tested.
 - **Statement:** Scrolling repaints presentation only — the Editor Gutter's Line Numbers and Fold
   Toggles, Code Shading, the Spell Check squiggles, the Find highlights, the Change Highlight — and
   the work a repaint does is bounded by what the **Viewport** shows, not by how long the document is
-  or by how far it has been scrolled. Three rules bound it:
+  or by how far it has been scrolled. Four rules bound it:
   - **An overlay draws its Viewport Slice, and resolves layout for nothing else.** Asking WPF where a
     span sits (`TextPointer.GetCharacterRect`) forces it to resolve text layout, and that is the whole
     cost of a repaint. An overlay therefore resolves layout only for the members of its Viewport
@@ -2009,11 +2022,19 @@ and tested.
     wrong place for a frame — never that a document is read or written wrongly. Every one of these
     repaints stays presentation-only in the sense the surrounding invariants require (INV-011,
     INV-016, INV-017, INV-040, INV-060): making them cheaper never makes them writers.
+  - **An overlay on a surface an outer view scrolls draws its Drawn Band.** In Page View the editing
+    surface is laid out at its full height and the canvas around it scrolls, so the surface's own
+    bounds are the whole document. An overlay there finds the Viewport through the canvas, draws the
+    **Drawn Band** — the Viewport and one Viewport above and below — and draws again only when the
+    Viewport leaves it, so a repaint never resolves layout for the whole document and most scroll
+    frames cost the overlay nothing (the Spell Check squiggles of a 730 KB document took 2.1 s to draw
+    before this rule).
 - **Enforced by:** `UI.Scrolling.ViewportSlice` (the pure slice of a document-ordered set that a
   Viewport reaches) together with `EditorGutter`, `CodeShadingAdorner`, `SpellCheckAdorner`,
   `FindHighlightAdorner` and `ChangeHighlightAdorner`, each of which resolves layout only within its
-  slice.
-- **Tested by:** `ViewportSliceTests.*_INV074`.
+  slice; `UI.Scrolling.DrawnBand`, which `SpellCheckAdorner` draws within and repaints by as the Page View
+  canvas scrolls.
+- **Tested by:** `ViewportSliceTests.*_INV074` and `DrawnBandTests.*_INV074`.
 
 ### INV-075 — A Wheel Notch moves the Viewport by a Scroll Step, and the Viewport travels there smoothly
 - **Statement:** A Wheel Notch over a scrollable surface moves that surface's **Scroll Target** by one
@@ -2132,12 +2153,15 @@ and tested.
     it off.
   - **The surface's inset is part of the text layout, not padding around it.** The space between the
     editing surface's edge and its text — the **Content Inset**, in Page View the Page's Print
-    Margins and the whole-Page filler beneath them (INV-061) — rides on the Visual Document's own
-    page padding, never on the control's `Padding`. WPF does not account for a `RichTextBox`'s
-    `Padding` when a drag extends a selection on a surface whose own scrolling is off, which is
-    exactly the Page View surface: the moving end lands `Padding.Top` pixels *below* the pointer, so
-    an inch of Page Margin dragged the selection a full inch down the page and, on a short document,
-    on to its last line.
+    Margins (INV-061) — rides on the Visual Document's own page padding, never on the control's
+    `Padding`. WPF does not account for a `RichTextBox`'s `Padding` when a drag extends a selection on
+    a surface whose own scrolling is off, which the Page View surface was until it covered only the Sheet
+    Window (INV-096) — and the Margins stay on the document either way: the moving end lands
+    `Padding.Top` pixels *below* the pointer, so an inch of Page Margin dragged the selection a full
+    inch down the page and, on a short document, on to its last line. The whole-Page filler below the
+    last line is not part of the inset at all: it is drawn behind the surface with the rest of the Sheet
+    (INV-096), because it changes whenever the content grows by a line and changing the Visual
+    Document's page padding re-lays out every line of the document.
 - **Why:** A selection is the user pointing at text. An editor that selects something other than what
   was pointed at cannot be used to edit precisely — every Formatting Action, Copy, and typed
   replacement lands on the wrong text, and the user cannot see why.
@@ -2145,9 +2169,9 @@ and tested.
   the control rather than its ResourceDictionary: it is selection behaviour, not look, and no Style is
   in play before the control is in a window), and its `ContentInset` dependency property, which
   applies the inset to `Document.PagePadding` and re-applies it after each projection (a projection
-  mints a fresh Visual Document). `PageView` sets the Print Margins through `ContentInset` and zeroes
-  the surface's own `Padding` while Page View is on, so the Margins are exactly what the Page Setup
-  asked for.
+  mints a fresh Visual Document), and again once its template is in place (a `RichTextBox` resets the
+  page padding then). `PageView` sets the Print Margins through `ContentInset` and keeps the surface's
+  own `Padding` at zero while Page View is on, so the Margins are exactly what the Page Setup asked for.
 - **Tested by:** `MarkdownRichEditorSelectionTests.*_INV079` (Auto Word Selection is off; a partial
   word stays a partial word; the inset reaches the document and survives a re-projection) and
   `PageViewTests.*_INV079` (entering Page View puts the Margins on the document and leaves the
@@ -2374,7 +2398,8 @@ and tested.
   `FolderEntry.IsIgnored` for every listed Ignored path and everything beneath an Ignored Folder; the
   `GitIgnoreChecker` (Infrastructure), which runs `git check-ignore -v -z --stdin` in the root exactly
   as VS Code's Git extension does, drops `!` matches, and answers nothing when Git is absent, fails, or
-  times out; `FileSystemMarkdownFolderReader`, which asks it about every listed path; and the
+  times out; `FileSystemMarkdownFolderReader`, which asks it, level by level through one
+  `GitIgnoreSession`, about every path it lists and lists an Ignored Folder unread (INV-091); and the
   `FolderPanel`'s `FolderTreeTemplate`, which draws an Ignored row's name in `IgnoredTextBrush` unless
   the row is highlighted.
 - **Tested by:** `FolderWorkspaceIgnoredTests.*_INV084` (a listed Ignored folder and file are Ignored,
@@ -2565,6 +2590,171 @@ and tested.
   placeholder Tab, and falls back to reopening the persisted Tabs when the open fails; `Program` calls
   it instead of `RestoreAsync` when it was launched with a Startup Document that exists.
 - **Tested by:** `WorkspaceViewModelStartupDocumentTests.*_INV090`.
+
+### INV-091 — An Ignored Folder is read when the user Expands it
+- **Statement:** Opening, Restoring or refreshing a Folder Workspace reads the root's folders one level
+  at a time, asks Git which of each level's entries it ignores (INV-084), and **does not descend into an
+  Ignored Folder**. The Ignored Folder is still listed — dimmed, in its place and order (INV-042) — as an
+  **Unread Folder**: a Folder whose contents the Folder Listing does not hold yet. Five rules bound it:
+  - **Expanding reads it.** The first time the user Expands an Unread Folder, its own folders and
+    Markdown files are read from disk and appear beneath it; its folders come back as Unread Folders in
+    turn, so build output is only ever read as deep as the user goes. Everything read inside an Ignored
+    Folder is Ignored (INV-084), so it needs no further question to Git.
+  - **An Unread Folder can always be Expanded** — by the mouse, the keyboard, or UI Automation —
+    even though no children are known yet: it holds a single *Loading…* placeholder row until it is
+    read, because WPF lets a row with no items be Expanded by none of them but the mouse.
+  - **Read stays read.** A Folder the user has read is held in the Folder Listing until a different
+    root is opened, and a refresh (INV-044) re-reads it, so the live tree still follows the disk inside
+    it and the user's place survives the rebuild.
+  - **Following reads the way down.** Following the Active Session (INV-083) to a Watched File that lies
+    beneath an Unread Folder reads each Unread Folder on the way, then highlights the File, so following
+    works however deep in build output the document lives.
+  - **No Git, nothing Unread.** With nothing Ignored there is no Unread Folder: the whole tree is read,
+    exactly as before (INV-084).
+- **Why:** Build output is where the time goes. A real repository's `bin` and `obj` folders held 84,501
+  folders against 724 of the user's own; reading them all, then asking Git about every one of the 92,943
+  paths, took about ten seconds before the Folder Panel showed anything — only for Git to report that
+  92,255 of those paths were ignored. Not descending into what Git ignores reads the same repository's
+  real content in about a third of a second, and is what VS Code's Explorer does: it reads a folder when
+  the user opens it.
+- **Enforced by:** `FolderListing.Unread` and `FolderListing.WithFolderRead` (a pure merge of a read
+  folder's contents into the listing), and `FolderWorkspace.From`, which marks `FolderEntry.IsUnread`;
+  `FolderWorkspace.UnreadFolderToward`, the pure rule naming the Unread Folder on the way to a path;
+  `FileSystemMarkdownFolderReader.ReadListingAsync`, which walks level by level through one
+  `GitIgnoreSession` and does not enter an Ignored Folder, and its `ReadFolderAsync`, which reads one
+  folder's own entries; `FolderWorkspaceViewModel.ReadFolderCommand`, which reads a folder, remembers it,
+  and rebuilds the tree, and its refresh and follow, which re-read and read the way down; and the
+  `FolderPanel` Control, which raises `ReadFolderCommand` when an Unread Folder's row is Expanded, and
+  `FolderPanelRow`, which gives an Unread Folder its placeholder row.
+- **Tested by:** `FolderWorkspaceUnreadTests.*_INV091`; `FileSystemMarkdownFolderReaderTests.*_INV091`;
+  `GitIgnoreSessionTests.*_INV091`; `FolderWorkspaceViewModelReadFolderTests.*_INV091`; and
+  `FolderPanelReadFolderTests.*_INV091`.
+
+### INV-092 — Go to File finds the Folder Tree's Files by a File Query, and picking one opens it
+- **Statement:** Go to File lists the **File Matches** for the **File Query** the user types, and
+  picking one activates its File exactly as the Folder Tree does — through the same open path, so a
+  File already open activates its existing Tab (INV-009, INV-043). Five rules bound it:
+  - **Every File the tree holds, but nothing Ignored.** It searches each File of the open Folder Tree
+    that is not Ignored (INV-084); a File inside an Unread Folder has not been read, and so is not
+    found either (INV-091).
+  - **A File Query matches in order.** A File matches when each part of the query (parts are separated
+    by spaces) is a subsequence of its root-relative path, compared without regard to capitals. A blank
+    query matches nothing.
+  - **Ranked and deterministic.** A match found within the File's own name ranks above one that needs
+    the folders above it; then fewer characters skipped ranks higher; then the shorter path; then the
+    path A–Z. The same query over the same Folder Tree always lists the same File Matches in the same
+    order, and the list holds at most 50 of them.
+  - **Picking is activating.** Picking a File Match opens it and clears the File Query; nothing is
+    edited, and searching itself never changes any Markdown Document, Editor Session, or file
+    (INV-043).
+  - **It follows the tree.** A rebuilt Folder Tree (INV-044) re-runs the File Query over the new tree.
+- **Why:** In a Folder Workspace of hundreds of documents, finding one by expanding folders is slow
+  even when the tree is not. Typing a few letters of a name is how VS Code users find a file, so it is
+  what a user arrives expecting.
+- **Enforced by:** The pure `FolderWorkspace.FilesMatching` (Domain) and `FileQuery`;
+  `GoToFileViewModel`, which re-runs the query on every keystroke and on every rebuild of the tree and
+  routes a pick to the Folder Workspace's activation; and the Go to File box in the Folder Panel, bound
+  to it, with Ctrl+E to reach it (VS Code's second Quick Open gesture; Ctrl+P is Print here).
+- **Tested by:** `FileQueryTests.*_INV092`, `FolderWorkspaceFilesMatchingTests.*_INV092`, and
+  `GoToFileViewModelTests.*_INV092`.
+
+### INV-093 — A Spell Check costs by the edit, not by the document
+- **Statement:** Spell Check (INV-040) judges each block of the Visual Document once, and an edit
+  re-judges only the blocks it changed. Three rules bound it:
+  - **An edit re-judges what it touched.** After an edit settles, the Misspellings of the blocks the
+    edit changed are found again; every other block keeps the Misspellings it had. Refreshing after Add
+    to Dictionary, and a fresh projection, judge every block again, since what counts as a Misspelling
+    — or the whole document — has changed.
+  - **Judging yields to the user.** Judging a whole document runs in slices of a few milliseconds at
+    background priority, so a long document's first Spell Check never holds the UI thread long enough
+    to swallow a click, a key, or a scroll; the squiggles appear as their blocks are judged.
+  - **The result is the same.** However the work is split, the Misspellings found are exactly those a
+    judgement of the whole document would find, in document order (INV-040, INV-074).
+- **Why:** Judging a 730 KB document took about 1.5 seconds on the UI thread, and the old Spell Check
+  judged the whole document again 400 ms after every pause in typing — so a large document froze for a
+  second and a half each time the user stopped to think.
+- **Enforced by:** `DocumentMisspellings`, which keeps the Misspellings per top-level block, forgets
+  only the blocks an edit changed, and judges one block at a time; `ChangedBlocks`, which names the
+  blocks a `TextChangedEventArgs` touched; and `SpellCheckAdorner`, which judges in background slices of
+  a few milliseconds. Each run is judged by the pure `SpellCheckScanner`.
+- **Tested by:** `DocumentMisspellingsTests.*_INV093` and `ChangedBlocksTests.*_INV094`.
+
+### INV-094 — An edit re-Captures only the blocks it changed, and Captures exactly what a whole Capture would
+- **Statement:** Capturing after an edit (INV-018) re-Captures only the top-level blocks the edit
+  changed, reusing every other block's Captured text, and the Markdown it produces is **exactly** the
+  Markdown a Capture of the whole Visual Document would produce. A block is re-Captured when any change
+  the editor reports falls inside it, when it holds the caret, or when it is new; a fresh projection, a
+  Fold, and any programmatic rebuild of the Visual Document's blocks forget every remembered block.
+  The Status Bar's counts (INV-039) are recomputed once the typing settles rather than on every key.
+- **Why:** Capturing the whole of a 730 KB document took over 100 ms on every keystroke, so typing in a
+  large document lagged behind the keys.
+- **Enforced by:** `IncrementalCapture` (UI.Wysiwyg), which remembers each top-level block's Captured
+  text and is told which blocks changed, and assembles the document's Markdown through the same
+  `FlowDocumentToMarkdownCapturer`; `MarkdownRichEditor.OnTextChanged`, which marks the changed blocks
+  from the reported `TextChange`s and the caret.
+- **Tested by:** `IncrementalCaptureTests.*_INV094`.
+
+### INV-095 — A Large Document is Projected in pieces, read-only until it is whole
+- **Statement:** A Large Document — source text of at least 64 KB — is opened by Progressive
+  Projection: its first blocks are Projected and shown at once, and the rest are Projected a few
+  milliseconds at a time at background priority, so the user can scroll, click and read while it loads.
+  Five rules bound it:
+  - **The whole is the same.** Once the last piece is in, the Visual Document is exactly what Projecting
+    the source in one go gives — the same blocks in the same order, Capturing to the same Markdown — so
+    Projection stays a pure function of the source (INV-003, INV-005).
+  - **Read-only until whole.** While pieces are still arriving the editor accepts no typing and Captures
+    nothing; the Markdown Document is the source it was given, so saving mid-load saves the whole
+    document, never the part shown.
+  - **A newer source wins.** Projecting another source before the last piece — switching Tabs, a reload
+    from disk — abandons the rest of the old one; none of it is ever added to the new Visual Document.
+  - **View work waits for the whole.** Syntax Highlighting (INV-064), the diagrams (INV-047), the Outline
+    (INV-012) and Find (INV-016) are brought up to date once the last piece is in.
+  - **The Source Panel is not spell-checked.** WPF's own spell check of the Source Panel's raw Markdown
+    runs only while the panel is shown and never for a Large Document: it re-reads the whole text after
+    every change and, on a document of hundreds of kilobytes, never finishes — it held a processor core
+    for as long as such a document was open, shown or not. The Visual Document's Spell Check is
+    unaffected (INV-093).
+  A Markdown Document under 64 KB is Projected in one go, exactly as before.
+- **Why:** Projecting a 730 KB document took over a second on the UI thread — two on the first open of a
+  run, while .NET compiled the code — before the user saw anything, and nothing they clicked or typed
+  in that time was handled.
+- **Enforced by:** `MarkdownToFlowDocumentProjector.Begin` and the `ProgressiveProjection` it returns,
+  which Projects the parsed blocks in order a piece at a time — `Project` itself runs one to the end, so
+  the two cannot differ; and `MarkdownRichEditor`, which shows the first piece, adds the rest at
+  background priority while read-only and synchronising, abandons a load when a newer source arrives, and
+  runs the view work once it is whole; `MarkdownSource.IsLargeDocument`, the threshold; and
+  `WorkspaceViewModel.IsSourceSpellCheckEnabled`, which the Source Panel's spell check binds to.
+- **Tested by:** `ProgressiveProjectionTests.*_INV095`, `MarkdownRichEditorProgressiveTests.*_INV095`,
+  `MarkdownSourceTests.IsLargeDocument_*_INV095` and `WorkspaceViewModelPageViewTests.SourceSpellCheck_*_INV095`.
+
+### INV-096 — Page View lays out only the Sheet Window
+- **Statement:** In Page View the canvas scrolls the Document Sheet as one piece, exactly as it looks to
+  the user (INV-058, INV-061), but the editing surface covers only the **Sheet Window** — the part of
+  the Sheet the canvas shows, cut off where the content ends — and scrolls itself to keep its text where
+  the Sheet is. Four rules bound it:
+  - **The window is what the canvas shows.** The editing surface's top is the Sheet Window's top and
+    its height the window's height, never more than the canvas's Viewport; its own scroll offset is the
+    window's top, measured down the Sheet, so every line is drawn exactly where the whole Sheet would
+    put it.
+  - **Either scroll moves both.** Scrolling the canvas — the wheel, the scroll bar, a Reveal — moves the
+    Sheet Window and the editing surface's own scroll with it; the editing surface scrolling itself —
+    typing past the window's edge, a Pointer Selection dragged beyond it — scrolls the canvas to match.
+  - **The Sheet is drawn behind the window.** The paper, its edge and the Page Breaks are drawn for the
+    whole Sheet behind the editing surface, which is transparent, and the whole-Page filler (INV-061) is
+    part of that drawing — the Sheet is whole Pages tall because the drawing is, and nothing about the
+    filler touches the editing surface or its Visual Document.
+  - **Nothing else changes.** Turning Page View on or off, scrolling, and the window moving are
+    presentation only: no Markdown Document, Capture, Fold or selection changes because of them
+    (INV-058).
+- **Why:** With the editing surface grown to the full height of its document, WPF treated the whole
+  document as on screen and rebuilt the drawing of every line on every layout pass — in a 730 KB
+  document, fifteen seconds of every twenty spent on lines nobody could see.
+- **Enforced by:** The pure `SheetWindow`, which works out the window from the canvas's offset and
+  Viewport, the Sheet Band, the content height and the Sheet height; `PageView`, which sizes and places
+  the editing surface and the Editor Gutter to the window, keeps the editing surface's own scroll and the
+  canvas in step both ways, and sizes the `DocumentSheetBackdrop` to the whole Sheet; and
+  `DocumentSheetBackdrop`, which draws the paper, its edge and the Page Breaks.
+- **Tested by:** `SheetWindowTests.*_INV096` and `PageViewTests.*_INV096`.
 
 <!--
 Add new invariants above using the next INV-### number. Never reuse a retired number.

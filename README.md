@@ -147,7 +147,14 @@ Open a folder and browse its Markdown files as a tree; double-click a file to op
 shows a folder the way VS Code's Explorer does: **every folder** appears, even an empty one, alongside
 your Markdown files, while version-control stores such as `.git` stay hidden. Anything your
 `.gitignore` ignores — `node_modules`, `bin`, build output — is shown **dimmed** rather than hidden, so
-it is out of your way but still one click away. Your open folder reopens the next time you launch.
+it is out of your way but still one click away. An ignored folder is only read when you expand it, so a
+repository full of build output opens in a fraction of a second. Your open folder reopens the next time
+you launch.
+
+**Go to file.** Press **Ctrl+E** (or click the box at the top of the tree) and type a few letters of a
+file's name or path — `ulang` finds `docs/domain/UbiquitousLanguage.md`. Matches appear as you type, best
+first; the arrow keys pick one and **Enter** opens it (a click works too), and **Esc** takes you back to
+the tree. Ignored files are left out so build output never crowds your notes.
 
 **Double-click a `.md` file in Windows Explorer** and the tree opens on the folder it lives in, with the
 file highlighted. If the folder you already have open contains the file, that folder stays open. Like
@@ -243,6 +250,11 @@ anything hidden inside a folded section.
 words and to skip code entirely. Right-click for suggestions, or **Add to Dictionary** to accept a
 word permanently — it holds across runs.
 
+**Large documents stay responsive.** A big document shows its first page straight away and loads the
+rest in the background while you scroll and read (typing waits until it has finished loading). Spell
+check, word counts and the outline catch up in the background too, so typing in a long document stays
+instant.
+
 ![Spelling suggestions](docs/images/spelling-suggestions.png)
 
 Every command bar action is an icon with a **command tip**: its name, what it does, and its key
@@ -271,6 +283,7 @@ And there is a **dark theme**.
 | `F3` / `Shift+F3` | Find next · Find previous |
 | `Ctrl+M` / `Ctrl+Shift+M` | Fold the section at the cursor · Unfold every section |
 | `Ctrl+Shift+C` | Copy as Markdown |
+| `Ctrl+E` | Go to file in the open folder |
 | `Ctrl+Shift+P` / `Ctrl+P` | Print preview · Print |
 | `Ctrl`+Click | Follow a link |
 

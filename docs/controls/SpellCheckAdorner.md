@@ -23,12 +23,18 @@ segmentation. Two things follow that it cannot do:
 
 ## How it works
 
-- **Scan (debounced).** On `TextChanged` the adorner clears its ranges, then — once edits settle —
-  walks the document's prose runs (into sections, lists, tables, and spans), runs the scanner over
-  each, and stores a `TextRange` per misspelling. The dictionary pass runs only here.
-- **Paint (cheap).** `OnRender` draws a squiggle under each stored range that is on-screen. Scrolling
-  and resizing only repaint from the existing ranges — they never re-run the dictionary, so scrolling
-  stays cheap.
+- **Judge by the edit, not the document (INV-093).** The Misspellings are kept per top-level block by
+  `DocumentMisspellings`. On `TextChanged` only the blocks the edit touched (`ChangedBlocks`) lose
+  their squiggles; once edits settle those blocks — or every block, for a fresh document or after Add to
+  Dictionary — are judged again. Judging runs at background priority in slices of about 8 ms, and a
+  long block (a big table is one block) is judged a few dozen runs at a time, so even a 730 KB document's
+  first Spell Check never holds the UI thread long enough to swallow a click. The dictionary pass runs
+  only here.
+- **Paint (cheap).** `OnRender` draws a squiggle under each stored range in its Viewport Slice
+  (INV-074). In Page View the editor is laid out at its full height inside the canvas, so the adorner
+  finds the Viewport through the canvas and draws its **Drawn Band** — the Viewport and one Viewport
+  above and below — and listens to the canvas's `ScrollChanged`, drawing again only once the Viewport
+  leaves the band. Scrolling and resizing never re-run the dictionary.
 - **Graceful degradation.** If the OS speller is unavailable, `WindowsSpellDictionary` reports every
   word as correct, so no squiggles appear and nothing fails.
 

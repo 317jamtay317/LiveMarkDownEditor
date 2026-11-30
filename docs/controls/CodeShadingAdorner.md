@@ -71,8 +71,9 @@ shares the same helper, since it shades whole Blocks the same way (INV-060).
   resource. When the theme changes, that brush's color changes and WPF re-rasterises the overlay's
   rectangles — it never re-invokes layout, so no document reflow occurs (INV-017).
 - **Repaint (cheap).** Scrolling and resizing only repaint from the regions already held; the
-  document is re-scanned only when it actually changes (an edit or a re-projection). Off-screen
-  regions are skipped.
+  document is re-scanned only when it actually changes (an edit or a re-projection) — after an edit,
+  once the typing pauses, since the scan walks the whole document; the Code Regions hold live positions
+  that follow the edit meanwhile. Off-screen regions are skipped.
 - **Translucent by design.** The text is drawn by the editor beneath the overlay, so the shade is a
   translucent tint the text reads through, not an opaque fill.
 - **View-only (INV-017).** The adorner is presentation-only (`IsHitTestVisible = false`) and only

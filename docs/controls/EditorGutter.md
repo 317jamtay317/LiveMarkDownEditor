@@ -19,7 +19,10 @@ The gutter positions its glyphs from `TextPointer.GetCharacterRect`, which repor
 position relative to the editor's viewport. It re-lays out whenever the editor's text, size, or
 scroll offset changes (via `TextChanged`, `SizeChanged`, and the bubbled
 `ScrollViewer.ScrollChangedEvent`), so numbers and chevrons stay aligned as the user types and
-scrolls.
+scrolls. It numbers only the **Drawn Band** — the editor's Viewport and one Viewport above and below —
+found through the canvas around the editor, and renumbers when that canvas scrolls the Viewport out of
+the band (INV-074). In Page View, [PageView](PageView.md) places it beside the editor over the Sheet
+Window (INV-096).
 
 - **Line Numbers** — one per visible rendered line, counting each soft-wrapped continuation as its
   own line (as a code editor does), numbered in document order. The walk follows the editor's
