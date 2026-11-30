@@ -47,6 +47,8 @@
 
     <!-- Scrollbar thumb: the accent color, muted at rest and full-strength on hover/drag. -->
     <SolidColorBrush x:Key="ScrollThumbBrush" Color="#7C6CF0" Opacity="0.55" />
+    <!-- Scrollbar rail: the faint line behind the thumb, so the bar reads as a scroll bar. -->
+    <SolidColorBrush x:Key="ScrollTrackBrush" Color="#2EFFFFFF" />
 
     <SolidColorBrush x:Key="CaretBrush" Color="#E6E6E9" />
     <SolidColorBrush x:Key="SelectionBrush" Color="#3B3564" />
